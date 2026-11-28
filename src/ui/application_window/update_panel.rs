@@ -5,13 +5,6 @@
 
 use crate::*;
 
-// The same colors as the model notice.
-const PANEL_ACCENT: Rgb = (92, 146, 248);
-const PANEL_SCRIM: Rgb = (13, 15, 19);
-const PANEL_SCRIM_ALPHA: f32 = 0.62;
-const PANEL_FILL: Rgb = (42, 47, 59);
-const PANEL_BORDER: Rgb = (70, 102, 163);
-
 const PANEL_LEFT: i32 = WINDOW_CARD_LEFT + 12;
 const PANEL_RIGHT: i32 = WINDOW_WIDTH - WINDOW_CARD_LEFT - 12;
 const PANEL_TOP: i32 = 236;
@@ -38,7 +31,7 @@ pub(crate) fn footer_pill_rect(version: &str) -> RectI {
 
 /// Pass 1 of the footer pill.
 pub(crate) fn draw_footer_pill_shape(buf: &mut [u32], cw: i32, ch: i32, pill: RectI, hot: bool) {
-    let color: Rgb = if hot { (48, 71, 117) } else { (38, 55, 90) };
+    let color = if hot { theme().footer_pill_hot } else { theme().footer_pill };
     let (w, h) = ((pill.right - pill.left) as f32, (pill.bottom - pill.top) as f32);
     fill_round_rect(buf, cw, ch, pill.left as f32, pill.top as f32, w, h, h / 2.0, color, color, 1.0);
 }
@@ -60,17 +53,18 @@ pub(crate) fn footer_version_rect(update: Option<&str>) -> RectI {
 
 /// Pass 2 of the footer: "Version x.y.z" and, with an update, the pill's arrow and version.
 pub(crate) unsafe fn draw_footer_text(dc: HDC, update: Option<&str>) {
+    let colors = theme();
     if let Some(version) = update {
         let pill = footer_pill_rect(version);
         SelectObject(dc, icon_font() as _);
-        SetTextColor(dc, rgb(110, 162, 255));
+        SetTextColor(dc, colorref(colors.update_accent));
         text_center(dc, GLYPH_UPDATE, RectI { left: pill.left + 6, right: pill.left + 20, ..pill });
         SelectObject(dc, small_font() as _);
-        SetTextColor(dc, rgb(169, 200, 255));
+        SetTextColor(dc, colorref(colors.footer_pill_text));
         text_left_ellipsis(dc, version, RectI { left: pill.left + 22, ..pill });
     }
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(108, 118, 132));
+    SetTextColor(dc, colorref(colors.faint_text));
     text_right(dc, &format!("Version {APP_VERSION}"), footer_version_rect(update));
 }
 
@@ -169,16 +163,18 @@ pub(crate) fn draw_update_panel_shapes(buf: &mut [u32], cw: i32, ch: i32, view: 
     );
     let (cx, cy) = ((card.0 + card.2) / 2.0, (card.1 + card.3) / 2.0);
     let (hx, hy) = ((card.2 - card.0) / 2.0, (card.3 - card.1) / 2.0);
-    fill_sdf(buf, cw, ch, card, PANEL_SCRIM, PANEL_SCRIM_ALPHA, |px, py| {
+    let colors = theme();
+    fill_sdf(buf, cw, ch, card, colors.scrim, colors.scrim_alpha, |px, py| {
         sd_round_rect(px, py, cx, cy, hx, hy, 16.0)
     });
 
     let callout = layout.callout;
     let (x, y) = (callout.left as f32, callout.top as f32);
     let (w, h) = ((callout.right - callout.left) as f32, (callout.bottom - callout.top) as f32);
+    let (border, fill) = (colors.update_border, colors.callout_fill);
     fill_shadow(buf, cw, ch, x, y + 4.0, w, h, 12.0, 18.0, 0.5);
-    fill_round_rect(buf, cw, ch, x, y, w, h, 12.0, PANEL_BORDER, PANEL_BORDER, 1.0);
-    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 11.0, PANEL_FILL, PANEL_FILL, 1.0);
+    fill_round_rect(buf, cw, ch, x, y, w, h, 12.0, border, border, 1.0);
+    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 11.0, fill, fill, 1.0);
 
     match (mode, view.state.activity) {
         (PanelMode::Offer, _) => {
@@ -197,10 +193,11 @@ pub(crate) fn draw_update_panel_shapes(buf: &mut [u32], cw: i32, ch: i32, view: 
                 };
                 let width = (bar.right - bar.left) as f32;
                 let (bx, by, bh) = (bar.left as f32, bar.top as f32, (bar.bottom - bar.top) as f32);
-                fill_round_rect(buf, cw, ch, bx, by, width, bh, 2.0, (58, 64, 78), (58, 64, 78), 1.0);
+                let (track, (accent_top, accent_bottom)) = (colors.panel_progress_track, colors.accent);
+                fill_round_rect(buf, cw, ch, bx, by, width, bh, 2.0, track, track, 1.0);
                 let progress = if total > 0 { done as f32 / total as f32 } else { 0.0 };
                 let filled = (width * progress.clamp(0.0, 1.0)).max(bh);
-                fill_round_rect(buf, cw, ch, bx, by, filled, bh, 2.0, (110, 162, 255), (84, 138, 250), 1.0);
+                fill_round_rect(buf, cw, ch, bx, by, filled, bh, 2.0, accent_top, accent_bottom, 1.0);
             }
         }
     }
@@ -214,13 +211,14 @@ pub(crate) unsafe fn draw_update_panel_text(dc: HDC, view: &UpdateView) {
     let mode = panel_mode(view);
     let layout = panel_layout(mode);
     let version = update.version.to_string();
+    let colors = theme();
 
-    // title with the download glyph in front
+    // title with the download glyph in front, in the color of the bubble's update badge
     SelectObject(dc, icon_font_large() as _);
-    SetTextColor(dc, rgb(PANEL_ACCENT.0, PANEL_ACCENT.1, PANEL_ACCENT.2));
+    SetTextColor(dc, colorref(colors.update_badge));
     text_center(dc, GLYPH_DOWNLOAD, RectI { right: layout.title.left + 18, ..layout.title });
     SelectObject(dc, heading_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
+    SetTextColor(dc, colorref(colors.bright_text));
     let title = match mode {
         PanelMode::Offer => "Update available".to_string(),
         PanelMode::Busy => format!("Updating to {version}"),
@@ -232,18 +230,18 @@ pub(crate) unsafe fn draw_update_panel_text(dc: HDC, view: &UpdateView) {
     let old = APP_VERSION;
     let arrow = "  \u{2192}  ";
     let mut x = layout.versions.left;
-    SetTextColor(dc, rgb(140, 150, 164));
+    SetTextColor(dc, colorref(colors.status_text));
     text_left_ellipsis(dc, old, RectI { left: x, ..layout.versions });
     x += text_width_in(title_font(), old);
-    SetTextColor(dc, rgb(108, 118, 132));
+    SetTextColor(dc, colorref(colors.faint_text));
     text_left_ellipsis(dc, arrow, RectI { left: x, ..layout.versions });
     x += text_width_in(title_font(), arrow);
-    SetTextColor(dc, rgb(245, 248, 252));
+    SetTextColor(dc, colorref(colors.bright_text));
     text_left_ellipsis(dc, &version, RectI { left: x, ..layout.versions });
 
     // release date and size, or the download progress
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(140, 150, 164));
+    SetTextColor(dc, colorref(colors.status_text));
     let meta = match view.state.activity {
         UpdateActivity::Downloading { done, total } if total > 0 => {
             format!("Downloading {} % of {}", done * 100 / total, megabytes(total))
@@ -261,7 +259,7 @@ pub(crate) unsafe fn draw_update_panel_text(dc: HDC, view: &UpdateView) {
     if mode == PanelMode::Offer {
         let link = release_notes_link_rect(&layout);
         SelectObject(dc, ui_font() as _);
-        SetTextColor(dc, rgb(110, 162, 255));
+        SetTextColor(dc, colorref(colors.link_text));
         text_left_ellipsis(dc, RELEASE_NOTES, link);
         SelectObject(dc, icon_font() as _);
         text_center(dc, GLYPH_OPEN_IN_NEW, RectI { left: link.right - 16, ..link });
@@ -269,28 +267,23 @@ pub(crate) unsafe fn draw_update_panel_text(dc: HDC, view: &UpdateView) {
 
     // note, or the error of a failed attempt in red
     SelectObject(dc, small_font() as _);
-    let note = match (&view.state.install_error, view.state.activity) {
-        (Some(error), UpdateActivity::Idle) => {
-            SetTextColor(dc, rgb(240, 128, 128));
-            format!("Failed: {error}")
-        }
-        (_, UpdateActivity::Installing) => {
-            SetTextColor(dc, rgb(140, 150, 164));
-            "The app restarts in a moment.".to_string()
-        }
-        (_, UpdateActivity::Downloading { .. } | UpdateActivity::Cancelling) => {
-            SetTextColor(dc, rgb(140, 150, 164));
-            "Then the SHA-256 is checked and the app restarts on its own.".to_string()
-        }
-        _ if view.skipped => {
-            SetTextColor(dc, rgb(140, 150, 164));
-            "You skipped this version. Update now installs it anyway.".to_string()
-        }
-        _ => {
-            SetTextColor(dc, rgb(140, 150, 164));
-            "The app downloads the update, restarts and keeps its settings, history and models.".to_string()
-        }
+    let (note, color) = match (&view.state.install_error, view.state.activity) {
+        (Some(error), UpdateActivity::Idle) => (format!("Failed: {error}"), colors.error_text),
+        (_, UpdateActivity::Installing) => ("The app restarts in a moment.".to_string(), colors.status_text),
+        (_, UpdateActivity::Downloading { .. } | UpdateActivity::Cancelling) => (
+            "Then the SHA-256 is checked and the app restarts on its own.".to_string(),
+            colors.status_text,
+        ),
+        _ if view.skipped => (
+            "You skipped this version. Update now installs it anyway.".to_string(),
+            colors.status_text,
+        ),
+        _ => (
+            "The app downloads the update, restarts and keeps its settings, history and models.".to_string(),
+            colors.status_text,
+        ),
     };
+    SetTextColor(dc, colorref(color));
     let mut note_rect = RECT {
         left: layout.note.left,
         top: layout.note.top,
@@ -308,20 +301,24 @@ pub(crate) unsafe fn draw_update_panel_text(dc: HDC, view: &UpdateView) {
 
     // button labels
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
     match (mode, view.state.activity) {
         (PanelMode::Offer, _) => {
             let primary = if view.state.install_error.is_some() { "Retry" } else { "Update now" };
+            SetTextColor(dc, colorref(colors.button_primary_text));
             text_center(dc, primary, layout.primary);
+            SetTextColor(dc, colorref(colors.bright_text));
             if let Some(skip) = layout.skip {
                 text_center(dc, "Skip this version", skip);
             }
             if let Some(later) = layout.later {
-                SetTextColor(dc, rgb(170, 178, 192));
+                SetTextColor(dc, colorref(colors.muted_text));
                 text_center(dc, "Later", later);
             }
         }
-        (PanelMode::Busy, UpdateActivity::Downloading { .. }) => text_center(dc, "Cancel", layout.primary),
+        (PanelMode::Busy, UpdateActivity::Downloading { .. }) => {
+            SetTextColor(dc, colorref(colors.bright_text));
+            text_center(dc, "Cancel", layout.primary);
+        }
         (PanelMode::Busy, _) => {}
     }
 }

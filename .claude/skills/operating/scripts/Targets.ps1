@@ -1,11 +1,11 @@
 # Named click targets of the application window: tab and center point in window pixels.
-# They mirror the layout constants in src/ui/application_window/*.rs (window 392 x 816).
+# They mirror the layout constants in src/ui/application_window/*.rs (window 392 x 822).
 # UPDATE THIS TABLE WHENEVER THE LAYOUT CHANGES, then check each changed entry with a screenshot.
 #
 # Settings tab entries are in content coordinates (the position at scroll offset 0). That tab
 # scrolls by up to SETTINGS_MAX_SCROLL px, Invoke-Target.ps1 scrolls it to the top or bottom first.
 
-$script:SettingsTabMaxScroll = 187 # SETTINGS_CONTENT_BOTTOM (967) - SETTINGS_VIEW_BOTTOM (780)
+$script:SettingsTabMaxScroll = 236 # SETTINGS_CONTENT_BOTTOM (1016) - SETTINGS_VIEW_BOTTOM (780)
 $script:SettingsViewBottom = 780  # rows whose center lies below this need the tab scrolled down
 
 $script:Targets = [ordered]@{
@@ -44,10 +44,11 @@ $script:Targets = [ordered]@{
 	'Shortcut'             = @{ Tab = 'Settings'; X = 277; Y = 147 } # starts or cancels the key capture
 	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 240 } # opens a popup menu
 	'AutoStop'             = @{ Tab = 'Settings'; X = 308; Y = 688 } # opens a popup menu (row index 8)
-	# App updates at the end of the tab: row 12 (switch) and row 13 (state line and Check now)
-	'Toggle:AutoUpdate'    = @{ Tab = 'Settings'; X = 329; Y = 884 }
-	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 933 }
-	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 941 } # opens the update panel while a version is available
+	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 884 } # opens a popup menu (row 12, after the bubble position)
+	# App updates at the end of the tab: row 13 (switch) and row 14 (state line and Check now)
+	'Toggle:AutoUpdate'    = @{ Tab = 'Settings'; X = 329; Y = 933 }
+	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 982 }
+	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 990 } # opens the update panel while a version is available
 }
 
 # The spots of the bubble position picker (96 x 42 px at 256,816, cells of 32 x 18 px),

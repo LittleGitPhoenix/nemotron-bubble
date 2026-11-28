@@ -135,17 +135,18 @@ pub(crate) fn draw_history_shapes(buf: &mut [u32], cw: i32, ch: i32, list: &Hist
 pub(crate) unsafe fn draw_history_text(dc: HDC, history: &HistoryView, list: &mut HistoryList) {
     let scroll = list.layout.scroll;
 
+    let colors = theme();
     // title row: "Recent dictations" left, trash button right
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     text_left(dc, "Recent dictations", WINDOW_INNER_LEFT, HISTORY_TITLE_TOP, 220, 20);
     SelectObject(dc, icon_font_large() as _);
-    SetTextColor(dc, rgb(214, 220, 230));
+    SetTextColor(dc, colorref(colors.icon_glyph));
     text_center(dc, GLYPH_TRASH, clear_history_rect());
 
     if history.items.is_empty() {
         SelectObject(dc, small_font() as _);
-        SetTextColor(dc, rgb(126, 136, 150));
+        SetTextColor(dc, colorref(colors.detail_text));
         text_left(dc, "No dictations yet.", HISTORY_TEXT_LEFT, HISTORY_LIST_TOP, 260, 18);
     }
 
@@ -167,10 +168,10 @@ pub(crate) unsafe fn draw_history_text(dc: HDC, history: &HistoryView, list: &mu
         };
         SelectObject(dc, icon_font() as _);
         if history.copied == Some(index) {
-            SetTextColor(dc, rgb(110, 200, 140));
+            SetTextColor(dc, colorref(colors.success_text));
             text_center(dc, GLYPH_CHECK, icon);
         } else {
-            SetTextColor(dc, rgb(150, 160, 176));
+            SetTextColor(dc, colorref(colors.copy_glyph));
             text_center(dc, GLYPH_COPY, icon);
         }
         // clickable while at least partly visible (the first icon starts 1 px above the list)
@@ -178,12 +179,12 @@ pub(crate) unsafe fn draw_history_text(dc: HDC, history: &HistoryView, list: &mu
             list.layout.hits.push((icon, index));
         }
         SelectObject(dc, tiny_font() as _);
-        SetTextColor(dc, rgb(126, 136, 150));
+        SetTextColor(dc, colorref(colors.detail_text));
         text_left(dc, &item.header(), HISTORY_TEXT_LEFT + 20, y + 1, text_w - 20, HISTORY_HEADER_H);
 
         // the dictated text, bright and word-wrapped
         SelectObject(dc, ui_font() as _);
-        SetTextColor(dc, rgb(226, 231, 239));
+        SetTextColor(dc, colorref(colors.content_text));
         let mut rect = RECT {
             left: HISTORY_TEXT_LEFT,
             top: y + HISTORY_HEADER_H + 2,

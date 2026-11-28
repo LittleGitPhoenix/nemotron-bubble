@@ -13,6 +13,8 @@ ___
 ### Added
 
 - A start and stop button on the floating bubble, left of the close button. Like the close button it only appears while the mouse is over the bubble. It shows a red dot while idle and a square while recording, and its tooltip names the action. It works regardless of *Bubble click opens window*.
+- Color themes. The new setting *Theme* on the *Settings* tab offers *Classic*, the look so far, and *Monokai*. Changes to the theme are applied right away without a restart. It is saved as `theme` in `settings.json` (`classic` or `monokai`).
+- While recording, the floating bubble has a border in the recording color of the theme.
 
 ___
 

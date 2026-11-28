@@ -18,13 +18,6 @@ const RING_OFFSET: f32 = 4.0;
 /// Corner radius of the buttons and segment tracks that get a ring.
 const CONTROL_RADIUS: f32 = 13.0;
 
-const ACCENT: Rgb = (92, 146, 248);
-const SCRIM: Rgb = (13, 15, 19);
-const SCRIM_ALPHA: f32 = 0.62;
-const CARD: Rgb = (30, 33, 41);
-const CALLOUT_FILL: Rgb = (42, 47, 59);
-const CALLOUT_BORDER: Rgb = (70, 102, 163);
-
 /// The texts of a notice: title, explanation and the steps with their badge labels.
 pub(crate) struct NoticeTexts {
     pub(crate) title: String,
@@ -238,6 +231,9 @@ fn step_badge_center(step: RectI) -> (f32, f32) {
 
 /// Pass 1: scrim with holes, rings, badges and the callout with its pointer.
 pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout: &NoticeLayout) {
+    let colors = theme();
+    let accent = colors.notice_accent;
+    let (callout_fill, callout_border) = (colors.callout_fill, colors.notice_border);
     let card = (
         WINDOW_CARD_LEFT as f32,
         WINDOW_CARD_TOP as f32,
@@ -249,7 +245,7 @@ pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout
         .iter()
         .map(|(target, _)| grown(*target, RING_OFFSET + 4.0))
         .collect();
-    fill_sdf(buf, cw, ch, card, SCRIM, SCRIM_ALPHA, |px, py| {
+    fill_sdf(buf, cw, ch, card, colors.scrim, colors.scrim_alpha, |px, py| {
         holes
             .iter()
             .fold(sd_box(px, py, card, 16.0), |distance, hole| {
@@ -261,13 +257,13 @@ pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout
         let ring = grown(*target, RING_OFFSET);
         let radius = CONTROL_RADIUS + RING_OFFSET;
         let bounds = grown(*target, RING_OFFSET + 5.0);
-        fill_sdf(buf, cw, ch, bounds, ACCENT, 0.22, |px, py| sd_box(px, py, ring, radius).abs() - 4.0);
-        fill_sdf(buf, cw, ch, bounds, ACCENT, 1.0, |px, py| sd_box(px, py, ring, radius).abs() - 1.0);
+        fill_sdf(buf, cw, ch, bounds, accent, 0.22, |px, py| sd_box(px, py, ring, radius).abs() - 4.0);
+        fill_sdf(buf, cw, ch, bounds, accent, 1.0, |px, py| sd_box(px, py, ring, radius).abs() - 1.0);
     }
     for (target, _) in &layout.targets {
         let (cx, cy) = ring_badge_center(*target);
-        fill_circle(buf, cw, ch, cx, cy, 13.0, CARD);
-        fill_circle(buf, cw, ch, cx, cy, 10.0, ACCENT);
+        fill_circle(buf, cw, ch, cx, cy, 13.0, colors.card.0);
+        fill_circle(buf, cw, ch, cx, cy, 10.0, accent);
     }
 
     let callout = layout.callout;
@@ -282,14 +278,14 @@ pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout
         .max_by_key(|target| target.bottom)
         .unwrap_or(callout);
     let tip_x = (tip_target.left + tip_target.right) as f32 / 2.0;
-    fill_diamond(buf, cw, ch, tip_x, y, 8.5, CALLOUT_BORDER);
-    fill_round_rect(buf, cw, ch, x, y, w, h, 12.0, CALLOUT_BORDER, CALLOUT_BORDER, 1.0);
-    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 11.0, CALLOUT_FILL, CALLOUT_FILL, 1.0);
-    fill_diamond(buf, cw, ch, tip_x, y + 0.5, 8.5 - std::f32::consts::SQRT_2, CALLOUT_FILL);
+    fill_diamond(buf, cw, ch, tip_x, y, 8.5, callout_border);
+    fill_round_rect(buf, cw, ch, x, y, w, h, 12.0, callout_border, callout_border, 1.0);
+    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 11.0, callout_fill, callout_fill, 1.0);
+    fill_diamond(buf, cw, ch, tip_x, y + 0.5, 8.5 - std::f32::consts::SQRT_2, callout_fill);
 
     for step in &layout.steps {
         let (cx, cy) = step_badge_center(*step);
-        fill_circle(buf, cw, ch, cx, cy, STEP_BADGE_SIZE as f32 / 2.0, ACCENT);
+        fill_circle(buf, cw, ch, cx, cy, STEP_BADGE_SIZE as f32 / 2.0, accent);
     }
 }
 
@@ -301,8 +297,9 @@ pub(crate) unsafe fn draw_model_notice_text(dc: HDC, layout: &NoticeLayout) {
         right: cx as i32 + 10,
         bottom: cy as i32 + 10,
     };
+    let colors = theme();
     SelectObject(dc, badge_font() as _);
-    SetTextColor(dc, rgb(255, 255, 255));
+    SetTextColor(dc, colorref(colors.badge_text));
     for (target, label) in &layout.targets {
         text_center(dc, label, badge_rect(ring_badge_center(*target)));
     }
@@ -311,18 +308,18 @@ pub(crate) unsafe fn draw_model_notice_text(dc: HDC, layout: &NoticeLayout) {
     }
 
     SelectObject(dc, heading_font() as _);
-    SetTextColor(dc, rgb(237, 241, 247));
+    SetTextColor(dc, colorref(colors.title_text));
     text_left_ellipsis(dc, &layout.texts.title, layout.title);
 
     SelectObject(dc, icon_font() as _);
-    SetTextColor(dc, rgb(184, 192, 205));
+    SetTextColor(dc, colorref(colors.soft_text));
     text_center(dc, GLYPH_CLOSE, model_notice_close_rect());
 
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(184, 192, 205));
+    SetTextColor(dc, colorref(colors.soft_text));
     let body = layout.body;
     text_left(dc, &layout.texts.body, body.left, body.top, body.right - body.left, body.bottom - body.top);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     for (step, (_, text)) in layout.steps.iter().zip(&layout.texts.steps) {
         text_left(dc, text, step.left, step.top, step.right - step.left, step.bottom - step.top);
     }

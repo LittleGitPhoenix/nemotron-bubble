@@ -30,6 +30,7 @@ ___
 | **Copy or paste on stop** | For apps where keystrokes trigger shortcuts, turn off live typing and let the transcript be copied to the clipboard or pasted once when the dictation stops. |
 | **Updates** | Shows when a new version is available and installs it with one click. Checks automatically every hour if you want. |
 | **Portable** | Settings, history and logs live next to the exe. |
+| **Themes** | *Classic* or *Monokai* colors for the bubble, the window, the menus and the tray icon, switched without a restart. |
 | **Everything toggleable** | Start with Windows, soft sound cues, model preloading and more. |
 
 </details>
@@ -186,6 +187,7 @@ On by default. The model is loaded at startup and kept in memory, so the first d
 | `Show floating bubble` | Off keeps the app in the tray only. | On |
 | `Bubble click opens window` | Off makes a click on the bubble start and stop the dictation instead. | On |
 | `Bubble position` | One of six presets: top or bottom, each left, center or right. Click the spot on the small picture of the screen. | Bottom right |
+| `Theme` | The colors of the bubble, the application window, the menus and the tray icon: *Classic* (blue-gray with a blue accent) or *Monokai*. A change applies right away. | Classic |
 | `Check for updates automatically` | Looks for a new version on GitHub 15 s after the start and then every hour. Off: only *Check now* looks. | Off |
 | `Updates` | The update state, e.g. *Up to date, checked 14:02.* **Check now** looks right away. With a new version available, a click on the state opens the [update panel](#updates). | - |
 

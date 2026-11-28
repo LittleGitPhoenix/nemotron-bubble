@@ -313,6 +313,11 @@ pub(crate) fn handle_command(command: usize) {
                 select_silence_auto_stop(app, SILENCE_AUTO_STOP_CHOICES[id - IDM_AUTO_STOP_BASE]);
             }
         }
+        id if (IDM_THEME_BASE..IDM_THEME_BASE + ThemeChoice::ALL.len()).contains(&id) => {
+            if let Some(app) = APP.get() {
+                select_theme(app, ThemeChoice::ALL[id - IDM_THEME_BASE]);
+            }
+        }
         id if (IDM_COMPUTE_BASE..IDM_COMPUTE_BASE + ComputeChoice::ALL.len()).contains(&id) => {
             if let Some(app) = APP.get() {
                 select_compute(app, ComputeChoice::ALL[id - IDM_COMPUTE_BASE]);

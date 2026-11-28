@@ -141,13 +141,12 @@ pub(crate) unsafe fn draw_model_text(
         "Processing",
         "Where the model runs. Auto tries the GPU, then the CPU.",
     );
+    let colors = theme();
     SelectObject(dc, ui_font() as _);
     for choice in ComputeChoice::ALL {
-        if choice == settings.compute {
-            SetTextColor(dc, rgb(245, 248, 252));
-        } else {
-            SetTextColor(dc, rgb(184, 192, 205));
-        }
+        // The selected segment is a primary button.
+        let color = if choice == settings.compute { colors.button_primary_text } else { colors.soft_text };
+        SetTextColor(dc, colorref(color));
         text_center(dc, choice.label(), compute_rect(choice));
     }
 
@@ -155,13 +154,14 @@ pub(crate) unsafe fn draw_model_text(
     section_heading(dc, MODEL_SECTION_TOP, "Speech model", model_status);
     SelectObject(dc, ui_font() as _);
     for choice in ModelChoice::ALL {
-        if choice == settings.model {
-            SetTextColor(dc, rgb(245, 248, 252));
+        let color = if choice == settings.model {
+            colors.button_primary_text
         } else if !model_choice_available(settings, choice) {
-            SetTextColor(dc, rgb(92, 100, 114)); // greyed out: nothing predefined
+            colors.disabled_text // greyed out: nothing predefined
         } else {
-            SetTextColor(dc, rgb(184, 192, 205));
-        }
+            colors.soft_text
+        };
+        SetTextColor(dc, colorref(color));
         text_center(dc, choice.label(), model_rect(choice));
     }
 
@@ -169,17 +169,14 @@ pub(crate) unsafe fn draw_model_text(
 
     // Language: label + detail on the left, popup button on the right
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     text_left(dc, "Language", WINDOW_INNER_LEFT, LANGUAGE_ROW_TOP + 1, 150, 20);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(124, 134, 148));
+    SetTextColor(dc, colorref(colors.detail_text));
     text_left(dc, "Multilingual model only.", WINDOW_INNER_LEFT, LANGUAGE_ROW_TOP + 21, 160, 18);
     SelectObject(dc, ui_font() as _);
-    if language_selectable(settings) {
-        SetTextColor(dc, rgb(245, 248, 252));
-    } else {
-        SetTextColor(dc, rgb(92, 100, 114));
-    }
+    let color = if language_selectable(settings) { colors.bright_text } else { colors.disabled_text };
+    SetTextColor(dc, colorref(color));
     text_center(
         dc,
         &format!("{}  \u{25BE}", language_label(&settings.language)),
@@ -238,14 +235,21 @@ struct DownloadRowView {
     progress: Option<f32>,
 }
 
-const DETAIL_GREY: Rgb = (124, 134, 148);
+impl DownloadRowView {
+    /// Every action is a primary button except Cancel.
+    fn primary(&self) -> bool {
+        self.button.is_some_and(|label| label != "Cancel")
+    }
+}
 
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1_000_000_000.0)
 }
 
 fn download_row_view(state: &ModelDownloadState) -> DownloadRowView {
-    let row = |detail: String, color: Rgb, button: Option<&'static str>, progress: Option<f32>| DownloadRowView {
+    let colors = theme();
+    let grey = colors.detail_text;
+    let row =|detail: String, color: Rgb, button: Option<&'static str>, progress: Option<f32>| DownloadRowView {
         detail,
         color,
         button,
@@ -253,66 +257,66 @@ fn download_row_view(state: &ModelDownloadState) -> DownloadRowView {
     };
     let remote_size = state.remote.as_ref().map(|remote| remote.total_size());
     match &state.activity {
-        DownloadActivity::Checking => row("Checking for updates...".to_string(), DETAIL_GREY, None, None),
+        DownloadActivity::Checking => row("Checking for updates...".to_string(), grey, None, None),
         DownloadActivity::Verifying { percent } => row(
             format!("Verifying the files... {percent} %"),
-            DETAIL_GREY,
+            grey,
             None,
             Some(*percent as f32 / 100.0),
         ),
         DownloadActivity::Downloading { done, total } if *total > 0 => row(
             format!("Downloading {} % of {}", done * 100 / total, gigabytes(*total)),
-            DETAIL_GREY,
+            grey,
             Some("Cancel"),
             Some(*done as f32 / *total as f32),
         ),
         DownloadActivity::Downloading { .. } => {
-            row("Starting the download...".to_string(), DETAIL_GREY, Some("Cancel"), None)
+            row("Starting the download...".to_string(), grey, Some("Cancel"), None)
         }
-        DownloadActivity::Cancelling => row("Cancelling...".to_string(), DETAIL_GREY, None, None),
-        DownloadActivity::Installing => row("Installing...".to_string(), DETAIL_GREY, None, None),
+        DownloadActivity::Cancelling => row("Cancelling...".to_string(), grey, None, None),
+        DownloadActivity::Installing => row("Installing...".to_string(), grey, None, None),
         DownloadActivity::Idle => {
             if let Some(error) = &state.error {
                 // A failed download can be retried. A failed check is repeated with its own button.
                 let retry = state.installed_dir.is_none() || state.up_to_date == Some(false);
-                return row(format!("Failed: {error}"), (240, 128, 128), retry.then_some("Retry"), None);
+                return row(format!("Failed: {error}"), colors.error_text, retry.then_some("Retry"), None);
             }
             if state.installed_dir.is_none() {
                 return if state.partial_bytes > 0 {
                     row(
                         format!("Partly downloaded ({})", gigabytes(state.partial_bytes)),
-                        DETAIL_GREY,
+                        grey,
                         Some("Resume"),
                         None,
                     )
                 } else {
                     let size = remote_size.map(|size| format!(", {}", gigabytes(size))).unwrap_or_default();
-                    row(format!("Not downloaded{size}"), DETAIL_GREY, Some("Download"), None)
+                    row(format!("Not downloaded{size}"), grey, Some("Download"), None)
                 };
             }
             match (state.up_to_date, &state.remote) {
                 (Some(false), Some(remote)) => row(
                     format!("Update available: {}", remote.date),
-                    (130, 176, 255),
+                    colors.info_text,
                     Some("Update"),
                     None,
                 ),
                 (Some(true), _) => row(
                     format!("Version {}, up to date", state.local_date.as_deref().unwrap_or("unknown")),
-                    (110, 200, 140),
+                    colors.success_text,
                     None,
                     None,
                 ),
                 _ => match &state.local_date {
                     Some(date) => row(
                         format!("Version {date}, {}", gigabytes(state.installed_bytes)),
-                        DETAIL_GREY,
+                        grey,
                         None,
                         None,
                     ),
                     None => row(
                         format!("Downloaded, {}. Version unknown.", gigabytes(state.installed_bytes)),
-                        DETAIL_GREY,
+                        grey,
                         None,
                         None,
                     ),
@@ -355,30 +359,33 @@ fn draw_downloads_shapes(buf: &mut [u32], cw: i32, ch: i32, downloads: &[ModelDo
     draw_button_bg(buf, cw, ch, check_updates_rect(), false);
     for (index, state) in downloads.iter().enumerate() {
         let view = download_row_view(state);
-        if let Some(label) = view.button {
-            draw_button_bg(buf, cw, ch, download_button_rect(index), label != "Cancel");
+        if view.button.is_some() {
+            draw_button_bg(buf, cw, ch, download_button_rect(index), view.primary());
         }
         if let Some(progress) = view.progress {
+            let colors = theme();
+            let (track, (accent_top, accent_bottom)) = (colors.progress_track, colors.accent);
             let bar = download_progress_rect(index);
             let width = (bar.right - bar.left) as f32;
             let (x, y, h) = (bar.left as f32, bar.top as f32, (bar.bottom - bar.top) as f32);
-            fill_round_rect(buf, cw, ch, x, y, width, h, 2.0, (40, 44, 54), (40, 44, 54), 1.0);
+            fill_round_rect(buf, cw, ch, x, y, width, h, 2.0, track, track, 1.0);
             let filled = (width * progress.clamp(0.0, 1.0)).max(h);
-            fill_round_rect(buf, cw, ch, x, y, filled, h, 2.0, (110, 162, 255), (84, 138, 250), 1.0);
+            fill_round_rect(buf, cw, ch, x, y, filled, h, 2.0, accent_top, accent_bottom, 1.0);
         }
     }
 }
 
 /// Pass 2 of the Downloads section: heading, model names, detail lines, button labels.
 unsafe fn draw_downloads_text(dc: HDC, downloads: &[ModelDownloadState]) {
+    let colors = theme();
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     text_left(dc, "Downloads", WINDOW_INNER_LEFT, DOWNLOADS_SECTION_TOP + 1, 150, 20);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(124, 134, 148));
+    SetTextColor(dc, colorref(colors.detail_text));
     text_left(dc, "From Hugging Face.", WINDOW_INNER_LEFT, DOWNLOADS_SECTION_TOP + 21, 160, 18);
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
+    SetTextColor(dc, colorref(colors.bright_text));
     text_center(dc, "Check for updates", check_updates_rect());
 
     for (index, state) in downloads.iter().enumerate() {
@@ -387,10 +394,10 @@ unsafe fn draw_downloads_text(dc: HDC, downloads: &[ModelDownloadState]) {
         let button = download_button_rect(index);
         let text_right = if view.button.is_some() { button.left - 10 } else { WINDOW_INNER_RIGHT };
         SelectObject(dc, ui_font() as _);
-        SetTextColor(dc, rgb(233, 238, 244));
+        SetTextColor(dc, colorref(colors.heading_text));
         text_left(dc, DOWNLOADABLE_MODELS[index].label(), WINDOW_INNER_LEFT, top + 1, 200, 20);
         SelectObject(dc, small_font() as _);
-        SetTextColor(dc, rgb(view.color.0, view.color.1, view.color.2));
+        SetTextColor(dc, colorref(view.color));
         text_left_ellipsis(
             dc,
             &view.detail,
@@ -403,7 +410,7 @@ unsafe fn draw_downloads_text(dc: HDC, downloads: &[ModelDownloadState]) {
         );
         if let Some(label) = view.button {
             SelectObject(dc, ui_font() as _);
-            SetTextColor(dc, rgb(245, 248, 252));
+            SetTextColor(dc, colorref(colors.button_colors(view.primary()).1));
             text_center(dc, label, button);
         }
     }

@@ -27,6 +27,7 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/util.rs` | Small Win32 helpers |
 | `src/assets.rs` | README art and exe icon export (`assets` feature only) |
 | `src/ui/canvas.rs` | Drawing toolkit: canvas, anti-aliased shapes, text, fonts |
+| `src/ui/theme.rs` | The color themes (*Classic*, *Monokai*). Every color the app draws is a role of the active `Theme`. A new theme is one more `Theme` constant plus an entry in `ThemeChoice` (`src/settings.rs`). |
 | `src/ui/bubble.rs` | The floating bubble: drawing, animation, placement, dragging |
 | `src/ui/application_window/mod.rs` | The application window frame: header, tab bar, placement, dispatch to the tabs |
 | `src/ui/application_window/history_tab.rs` | The *History* tab |

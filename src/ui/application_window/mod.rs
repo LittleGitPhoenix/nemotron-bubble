@@ -20,9 +20,10 @@ use crate::*;
 // Application window: header, a tab bar (History | Model | Settings) and one card
 // that shows the active tab. The width fits one column of settings rows.
 pub(crate) const WINDOW_WIDTH: i32 = 392;
-pub(crate) const WINDOW_HEIGHT: i32 = 816;
-// Space below the card; holds the version label at the bottom right.
-pub(crate) const WINDOW_FOOTER_H: i32 = 36;
+pub(crate) const WINDOW_HEIGHT: i32 = 822;
+// Space below the card. It holds the version label at the bottom right and leaves room
+// below it for the window border of themes that have one.
+pub(crate) const WINDOW_FOOTER_H: i32 = 42;
 pub(crate) const WINDOW_CARD_LEFT: i32 = 20;
 pub(crate) const WINDOW_CARD_TOP: i32 = 118;
 // Content area inside the card.
@@ -473,22 +474,26 @@ pub(crate) unsafe fn render_application_window(
         _ => None,
     };
 
+    let colors = theme();
     // -------- pass 1: anti-aliased shapes straight into the pixel buffer --------
     {
         let buf = canvas.pixels();
-        fill_round_rect(buf, cw, ch, 0.0, 0.0, cw as f32, ch as f32, 0.0, (25, 27, 33), (16, 17, 21), 1.0);
-        fill_round_rect(buf, cw, ch, 28.0, 26.0, 4.0, 32.0, 2.0, (110, 162, 255), (84, 138, 250), 1.0);
+        let (background_top, background_bottom) = colors.window_background;
+        let (accent_top, accent_bottom) = colors.accent;
+        fill_round_rect(buf, cw, ch, 0.0, 0.0, cw as f32, ch as f32, 0.0, background_top, background_bottom, 1.0);
+        fill_round_rect(buf, cw, ch, 28.0, 26.0, 4.0, 32.0, 2.0, accent_top, accent_bottom, 1.0);
 
         // tab bar: thin baseline, accent underline below the active tab
         let base_y = TAB_BAR_BOTTOM as f32;
-        fill_round_rect(buf, cw, ch, card_left, base_y - 1.0, card_w, 1.0, 0.0, (44, 48, 58), (44, 48, 58), 1.0);
+        fill_round_rect(buf, cw, ch, card_left, base_y - 1.0, card_w, 1.0, 0.0, colors.line, colors.line, 1.0);
         let active = settings_tab_rect(tab);
         let underline_w = 56.0;
         let underline_x = (active.left + active.right) as f32 / 2.0 - underline_w / 2.0;
-        fill_round_rect(buf, cw, ch, underline_x, base_y - 3.0, underline_w, 3.0, 1.5, (110, 162, 255), (84, 138, 250), 1.0);
+        fill_round_rect(buf, cw, ch, underline_x, base_y - 3.0, underline_w, 3.0, 1.5, accent_top, accent_bottom, 1.0);
 
         // the card of the active tab
-        fill_round_rect(buf, cw, ch, card_left, card_top, card_w, card_h, 16.0, (30, 33, 41), (25, 28, 35), 1.0);
+        let (card_top_color, card_bottom_color) = colors.card;
+        fill_round_rect(buf, cw, ch, card_left, card_top, card_w, card_h, 16.0, card_top_color, card_bottom_color, 1.0);
 
         match tab {
             TAB_HISTORY => draw_history_shapes(buf, cw, ch, &list),
@@ -500,6 +505,16 @@ pub(crate) unsafe fn render_application_window(
             let pill = footer_pill_rect(&pending.version.to_string());
             draw_footer_pill_shape(buf, cw, ch, pill, update.state.panel_open);
         }
+
+        // The border a few pixels inside the window edge, with the window background
+        // around it. WINDOW_FOOTER_H keeps the version label clear of it.
+        if let Some(border) = colors.window_border {
+            const INSET: f32 = 6.0;
+            const BORDER_WIDTH: f32 = 2.0;
+            const CORNER_RADIUS: f32 = 6.0;
+            let bounds = (INSET, INSET, cw as f32 - 2.0 * INSET, ch as f32 - 2.0 * INSET);
+            stroke_round_rect_inside(buf, cw, ch, bounds, CORNER_RADIUS, BORDER_WIDTH, border);
+        }
     }
 
     // -------- pass 2: ClearType text on top via GDI --------
@@ -507,12 +522,12 @@ pub(crate) unsafe fn render_application_window(
     SetBkMode(dc, TRANSPARENT as i32);
 
     SelectObject(dc, title_font() as _);
-    SetTextColor(dc, rgb(237, 241, 247));
+    SetTextColor(dc, colorref(colors.title_text));
     text_left(dc, "Nemotron Bubble", 42, 22, cw - 110, 34);
 
     // Status line between the title and the tab bar, cut off with "..." when too long.
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(140, 150, 164));
+    SetTextColor(dc, colorref(colors.status_text));
     text_left_ellipsis(
         dc,
         status,
@@ -526,17 +541,14 @@ pub(crate) unsafe fn render_application_window(
 
     // close: the ChromeClose glyph of the Windows icon font, like a title bar's X
     SelectObject(dc, icon_font() as _);
-    SetTextColor(dc, rgb(205, 212, 224));
+    SetTextColor(dc, colorref(colors.close_glyph));
     text_center(dc, GLYPH_CLOSE, close_button_rect());
 
     // tab labels
     SelectObject(dc, ui_font() as _);
     for (index, label) in TAB_LABELS.iter().enumerate() {
-        if index == tab {
-            SetTextColor(dc, rgb(245, 248, 252));
-        } else {
-            SetTextColor(dc, rgb(140, 150, 164));
-        }
+        let color = if index == tab { colors.bright_text } else { colors.status_text };
+        SetTextColor(dc, colorref(color));
         let rect = settings_tab_rect(index);
         text_center(dc, label, RectI { bottom: rect.bottom - 4, ..rect });
     }

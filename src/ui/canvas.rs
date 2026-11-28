@@ -218,6 +218,24 @@ pub(crate) fn sd_round_rect(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32
     (ax * ax + ay * ay).sqrt() + qx.max(qy).min(0.0) - r
 }
 
+/// Anti-aliased border of the given width along the inner edge of the rounded
+/// rectangle (x, y, w, h) with corner radius `r`.
+pub(crate) fn stroke_round_rect_inside(
+    buf: &mut [u32],
+    cw: i32,
+    ch: i32,
+    (x, y, w, h): (f32, f32, f32, f32),
+    r: f32,
+    width: f32,
+    color: Rgb,
+) {
+    let (cx, cy, hx, hy) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0);
+    let half = width / 2.0;
+    fill_sdf(buf, cw, ch, (x, y, x + w, y + h), color, 1.0, |px, py| {
+        (sd_round_rect(px, py, cx, cy, hx, hy, r) + half).abs() - half
+    });
+}
+
 /// Anti-aliased rounded rectangle with an optional vertical colour gradient.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fill_round_rect(

@@ -68,13 +68,13 @@ $w = '<scratch>\nemotron-bubble\<chat>\app'
 | Update panel (any tab, while open) | `Update:Now` (also Retry, and Cancel while downloading), `Update:Skip`, `Update:Later`, `Update:ReleaseNotes` (opens the browser) |
 | History | `Trash` (clears the history without asking), `Copy:First` |
 | Model | `Processing:CPU/GPU/Auto`, `Model:English/Multilingual/Predefined`, `CheckForUpdates`, `Download:English/Multilingual` (whatever the row's button says: Download, Update, Resume, Retry, Cancel), `Language` (menu), `Toggle:Preload`, `Notice:Close` (the ✕ of the model notice. While the notice shows, clicks on its callout do nothing, so `Language` and `Toggle:Preload` below it are blocked.) |
-| Settings | `Shortcut`, `Microphone` (menu), `AutoStop` (menu), `BubblePosition:TopLeft/TopCenter/TopRight/BottomLeft/BottomCenter/BottomRight` (the spots of the screen picker), `Toggle:StartWithWindows`, `Toggle:LiveType`, `Toggle:CopyFinal`, `Toggle:PasteFinal`, `Toggle:Sounds`, `Toggle:Waveform`, `Toggle:TrayAnimation`, `Toggle:EnterStops`, `Toggle:FloatingBubble`, `Toggle:BubbleClickOpensWindow`, `Toggle:AutoUpdate`, `Updates:CheckNow`, `Updates:State` (opens the update panel while a version is available) |
+| Settings | `Shortcut`, `Microphone` (menu), `AutoStop` (menu), `Theme` (menu), `BubblePosition:TopLeft/TopCenter/TopRight/BottomLeft/BottomCenter/BottomRight` (the spots of the screen picker), `Toggle:StartWithWindows`, `Toggle:LiveType`, `Toggle:CopyFinal`, `Toggle:PasteFinal`, `Toggle:Sounds`, `Toggle:Waveform`, `Toggle:TrayAnimation`, `Toggle:EnterStops`, `Toggle:FloatingBubble`, `Toggle:BubbleClickOpensWindow`, `Toggle:AutoUpdate`, `Updates:CheckNow`, `Updates:State` (opens the update panel while a version is available) |
 
 The coordinates mirror the layout constants in `src/ui/application_window/*.rs`. **When a change moves, adds or removes an element, update `Targets.ps1` in the same change** and check the affected targets with a click and a screenshot.
 
 ## Facts about the app
 
-- There are no UI Automation elements. Everything is custom-drawn into two windows of class `NemotronBubbleWindow`: the bubble (title "Nemotron Floating Bubble", it also receives the tray icon's messages) and the application window ("Nemotron Bubble", 392 x 816, no frame, so window and client pixels are the same). The scripts always find them by process id, because the user's own instance has the same class and titles.
+- There are no UI Automation elements. Everything is custom-drawn into two windows of class `NemotronBubbleWindow`: the bubble (title "Nemotron Floating Bubble", it also receives the tray icon's messages) and the application window ("Nemotron Bubble", 392 x 822, no frame, so window and client pixels are the same). The scripts always find them by process id, because the user's own instance has the same class and titles.
 - A button-up without a preceding drag counts as a click. Popup menus (`TrackPopupMenu`) block the app until closed and only react to keys.
 - The application window opens next to the bubble after a bubble click and next to the mouse cursor after a tray click.
 - The app applies `start_with_windows` at every start: true points the Windows autostart entry (`HKCU\...\Run\NemotronBubble`) at the running exe, false removes the entry only if it points to this exe. The default is false. `Start-Nemotron.ps1` forces it to false and afterwards restores the entry to what it was before the start, so a test never changes the user's autostart. If it reports a restore, say so.
@@ -83,7 +83,7 @@ The coordinates mirror the layout constants in `src/ui/application_window/*.rs`.
 - Without `-UseModels` the test copy has no models. That is the right state for testing downloads (2.5 GB per model, so check the connection speed first). With `-UseModels` the models are the user's: never download, update or edit them in such a test, because an update writes where the model was found.
 - `preload_model` defaults to false in test copies, so no 2.5 GB load happens unless a test needs it. Load time is about 2 s on the CPU. Wait with `Get-State.ps1 -WaitFor 'Nemotron loaded'`.
 - The app is not DPI-aware. Click coordinates are always the layout constants. On a scaled display, screenshot pixels can differ from them.
-- The Settings tab scrolls by up to 187 px (four notches). `Invoke-Target.ps1` scrolls to the top or bottom before clicking a Settings-tab target. Clicks outside the card are ignored.
+- The Settings tab scrolls by up to 236 px (four notches). `Invoke-Target.ps1` scrolls to the top or bottom before clicking a Settings-tab target. Clicks outside the card are ignored.
 - **Cannot be tested from a script**: the global hotkey, real dictation, microphone input, typing into other apps, hover effects. Say so and ask the user to try them.
 - `--self-test` needs no UI: `Start-Nemotron.ps1 -NoStart -UseModels`, then run `<dir>\nemotron-bubble.exe --self-test` with the working directory it prints.
 

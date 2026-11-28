@@ -22,10 +22,13 @@ const PICKER_TASKBAR_HEIGHT: i32 = 6;
 const PICKER_COLUMNS: i32 = 3;
 // The auto-stop button fits its widest value ("5 min") plus padding.
 const AUTO_STOP_BUTTON_WIDTH: i32 = 88;
+// The theme row follows the bubble position row. Its button fits "Monokai" plus padding.
+pub(crate) const THEME_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
+const THEME_BUTTON_WIDTH: i32 = 116;
 // App updates come last: the switch for automatic checks, then the Updates row
 // with its state and the Check now button.
-pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
-pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
+pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
+pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 4);
 const CHECK_NOW_BUTTON_WIDTH: i32 = 116;
 // Bottom of the content: the Updates row plus the card's padding.
 pub(crate) const SETTINGS_CONTENT_BOTTOM: i32 = UPDATES_ROW_TOP + 44 + 12;
@@ -92,6 +95,20 @@ pub(crate) unsafe fn show_auto_stop_menu(app: &Arc<AppState>) {
         }
     }
     show_menu_below(app, menu, settings_on_screen(app, settings_auto_stop_rect()));
+}
+
+/// Popup menu with the color themes, current one checked.
+pub(crate) unsafe fn show_theme_menu(app: &Arc<AppState>) {
+    let menu = CreatePopupMenu();
+    if menu == null_mut() {
+        return;
+    }
+    let current = settings_snapshot(app).theme;
+    for (index, choice) in ThemeChoice::ALL.iter().enumerate() {
+        let flags = if *choice == current { MF_STRING | MF_CHECKED } else { MF_STRING };
+        append_menu_item(menu, flags, IDM_THEME_BASE + index, choice.label());
+    }
+    show_menu_below(app, menu, settings_on_screen(app, settings_theme_rect()));
 }
 
 /// Popup menu with "Windows default" and the connected input devices, current
@@ -167,6 +184,16 @@ pub(crate) fn settings_auto_stop_rect() -> RectI {
     }
 }
 
+/// The theme button (opens the theme popup menu), right of its label.
+pub(crate) fn settings_theme_rect() -> RectI {
+    RectI {
+        left: WINDOW_INNER_RIGHT - THEME_BUTTON_WIDTH,
+        top: THEME_ROW_TOP + 6,
+        right: WINDOW_INNER_RIGHT,
+        bottom: THEME_ROW_TOP + 38,
+    }
+}
+
 /// The Check now button of the Updates row.
 pub(crate) fn check_now_rect() -> RectI {
     RectI {
@@ -189,19 +216,20 @@ fn updates_detail_rect() -> RectI {
 
 /// The state line of the Updates row and its color.
 fn updates_detail(update: &UpdateView) -> (String, Rgb) {
-    const GREY: Rgb = (124, 134, 148);
+    let colors = theme();
+    let grey = colors.detail_text;
     let state = &update.state;
     if state.activity == UpdateActivity::Checking {
-        return ("Checking GitHub...".to_string(), GREY);
+        return ("Checking GitHub...".to_string(), grey);
     }
     if let Some(error) = &state.check_error {
-        return (format!("Check failed: {error}"), (240, 128, 128));
+        return (format!("Check failed: {error}"), colors.error_text);
     }
     match (&state.available, update.skipped, &state.checked_at) {
-        (Some(available), false, _) => (format!("Version {} available.", available.version), (130, 176, 255)),
-        (Some(available), true, _) => (format!("Version {} skipped.", available.version), GREY),
-        (None, _, Some(time)) => (format!("Up to date, checked {time}."), (110, 200, 140)),
-        (None, _, None) => ("Not checked yet.".to_string(), GREY),
+        (Some(available), false, _) => (format!("Version {} available.", available.version), colors.info_text),
+        (Some(available), true, _) => (format!("Version {} skipped.", available.version), grey),
+        (None, _, Some(time)) => (format!("Up to date, checked {time}."), colors.success_text),
+        (None, _, None) => ("Not checked yet.".to_string(), grey),
     }
 }
 
@@ -236,19 +264,21 @@ pub(crate) fn bubble_position_spot_rect(position: BubblePosition) -> RectI {
 /// The picker at `picker` (already shifted to the drawing position): a screen with a
 /// taskbar strip and a small pill per position, the selected one in the accent color.
 fn draw_bubble_position_picker(buf: &mut [u32], cw: i32, ch: i32, picker: RectI, selected: BubblePosition, dy: i32) {
-    let frame = (66, 72, 84);
+    let colors = theme();
+    let (frame, screen) = (colors.picker_frame, colors.picker_screen);
+    let (accent_top, accent_bottom) = colors.accent;
     let (x, y) = (picker.left as f32, picker.top as f32);
     let (w, h) = (PICKER_WIDTH as f32, PICKER_HEIGHT as f32);
     // The frame is the outer shape, the screen surface is inset by its width.
     fill_round_rect(buf, cw, ch, x, y, w, h, 7.0, frame, frame, 1.0);
-    fill_round_rect(buf, cw, ch, x + 1.5, y + 1.5, w - 3.0, h - 3.0, 5.5, (36, 40, 49), (36, 40, 49), 1.0);
+    fill_round_rect(buf, cw, ch, x + 1.5, y + 1.5, w - 3.0, h - 3.0, 5.5, screen, screen, 1.0);
     let taskbar = PICKER_TASKBAR_HEIGHT as f32;
     fill_round_rect(buf, cw, ch, x + 1.5, y + h - taskbar - 1.5, w - 3.0, taskbar, 2.0, frame, frame, 1.0);
     for position in BubblePosition::ALL {
         let cell = bubble_position_spot_rect(position).shifted(dy);
         let (cx, cy) = ((cell.left + cell.right) as f32 / 2.0, (cell.top + cell.bottom) as f32 / 2.0);
         if position == selected {
-            fill_round_rect(buf, cw, ch, cx - 9.0, cy - 4.0, 18.0, 8.0, 4.0, (110, 162, 255), (84, 138, 250), 1.0);
+            fill_round_rect(buf, cw, ch, cx - 9.0, cy - 4.0, 18.0, 8.0, 4.0, accent_top, accent_bottom, 1.0);
         } else {
             fill_round_rect(buf, cw, ch, cx - 8.0, cy - 3.5, 16.0, 7.0, 3.5, frame, frame, 1.0);
         }
@@ -290,6 +320,8 @@ pub(crate) fn handle_settings_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
         unsafe { show_microphone_menu(app) };
     } else if settings_auto_stop_rect().contains(x, y) {
         unsafe { show_auto_stop_menu(app) };
+    } else if settings_theme_rect().contains(x, y) {
+        unsafe { show_theme_menu(app) };
     } else if let Some(position) = BubblePosition::ALL
         .into_iter()
         .find(|position| bubble_position_spot_rect(*position).contains(x, y))
@@ -329,6 +361,7 @@ pub(crate) fn draw_settings_tab_shapes(
         draw_button_bg(card, cw, view_h, settings_auto_stop_rect().shifted(dy), false);
         let picker = bubble_position_picker_rect().shifted(dy);
         draw_bubble_position_picker(card, cw, view_h, picker, settings.bubble_position, dy);
+        draw_button_bg(card, cw, view_h, settings_theme_rect().shifted(dy), false);
         // Check now: the accent while the check runs, like the shortcut button while capturing.
         draw_button_bg(card, cw, view_h, check_now_rect().shifted(dy), update.state.activity == UpdateActivity::Checking);
     }
@@ -351,15 +384,17 @@ pub(crate) unsafe fn draw_settings_tab_text(
     let dy = -view.scroll;
     IntersectClipRect(dc, WINDOW_CARD_LEFT, SETTINGS_VIEW_TOP, WINDOW_WIDTH - WINDOW_CARD_LEFT, SETTINGS_VIEW_BOTTOM);
 
+    let colors = theme();
     // shortcut row
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     text_left(dc, "Global shortcut", 40, WINDOW_CARD_TOP + 13 + dy, 160, 20);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(124, 134, 148));
+    SetTextColor(dc, colorref(colors.detail_text));
     text_left(dc, "Click, then press your keys.", 40, WINDOW_CARD_TOP + 33 + dy, 160, 18);
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
+    // The button is a primary one while capturing.
+    SetTextColor(dc, colorref(colors.button_colors(capturing).1));
     let shortcut_label = if capturing {
         "Press keys...".to_string()
     } else {
@@ -375,7 +410,7 @@ pub(crate) unsafe fn draw_settings_tab_text(
     section_heading(dc, MICROPHONE_SECTION_TOP + dy, "Microphone", &in_use);
     let button = settings_microphone_rect().shifted(dy);
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
+    SetTextColor(dc, colorref(colors.bright_text));
     text_left_ellipsis(
         dc,
         microphone_label(&settings.microphone),
@@ -402,7 +437,7 @@ pub(crate) unsafe fn draw_settings_tab_text(
     // auto-stop: label + detail on the left, popup button on the right
     row_label(dc, AUTO_STOP_ROW_TOP + dy, "Auto-stop on silence", "Ends a forgotten dictation.");
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
+    SetTextColor(dc, colorref(colors.bright_text));
     let value = silence_auto_stop_label(settings.silence_auto_stop_secs);
     text_center(dc, &format!("{value}  \u{25BE}"), settings_auto_stop_rect().shifted(dy));
 
@@ -410,17 +445,25 @@ pub(crate) unsafe fn draw_settings_tab_text(
     let position = format!("{}.", settings.bubble_position.label());
     row_label(dc, BUBBLE_POSITION_ROW_TOP + dy, "Bubble position", &position);
 
+    // theme: label + detail on the left, popup button on the right
+    row_label(dc, THEME_ROW_TOP + dy, "Theme", "Colors of the bubble and windows.");
+    SelectObject(dc, ui_font() as _);
+    SetTextColor(dc, colorref(colors.bright_text));
+    text_center(dc, &format!("{}  \u{25BE}", settings.theme.label()), settings_theme_rect().shifted(dy));
+
     // Updates: the state line (a link to the panel while a version is available) and Check now
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     text_left(dc, "Updates", 40, UPDATES_ROW_TOP + 1 + dy, 200, 20);
     let (detail, color) = updates_detail(update);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(color.0, color.1, color.2));
+    SetTextColor(dc, colorref(color));
     text_left_ellipsis(dc, &detail, updates_detail_rect().shifted(dy));
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(245, 248, 252));
-    let label = if update.state.activity == UpdateActivity::Checking { "Checking..." } else { "Check now" };
+    // The button is a primary one while the check runs.
+    let checking = update.state.activity == UpdateActivity::Checking;
+    SetTextColor(dc, colorref(colors.button_colors(checking).1));
+    let label = if checking { "Checking..." } else { "Check now" };
     text_center(dc, label, check_now_rect().shifted(dy));
 
     SelectClipRgn(dc, null_mut());
@@ -429,9 +472,9 @@ pub(crate) unsafe fn draw_settings_tab_text(
 /// Title and detail line of a row at `row_top` whose control sits on the right.
 unsafe fn row_label(dc: HDC, row_top: i32, title: &str, detail: &str) {
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(theme().heading_text));
     text_left(dc, title, 40, row_top + 1, 200, 20);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(124, 134, 148));
+    SetTextColor(dc, colorref(theme().detail_text));
     text_left(dc, detail, 40, row_top + 21, 200, 18);
 }

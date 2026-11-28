@@ -37,6 +37,8 @@ pub(crate) struct AppSettings {
     pub(crate) compute: ComputeChoice,
     /// Screen position of the floating bubble (one of six presets).
     pub(crate) bubble_position: BubblePosition,
+    /// Color theme of everything the app draws.
+    pub(crate) theme: ThemeChoice,
     /// Input device by its Windows name, e.g. "Microphone (USB Audio)". Empty:
     /// follow the Windows default input device.
     pub(crate) microphone: String,
@@ -107,6 +109,58 @@ impl From<String> for BubblePosition {
 
 impl From<BubblePosition> for String {
     fn from(value: BubblePosition) -> Self {
+        value.key().to_string()
+    }
+}
+
+/// The color theme of the bubble, the application window, the menus and the tray icon.
+/// Stored as e.g. "monokai" in settings.json. Unknown values fall back to Classic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub(crate) enum ThemeChoice {
+    #[default]
+    Classic,
+    Monokai,
+}
+
+impl ThemeChoice {
+    /// Menu order.
+    pub(crate) const ALL: [ThemeChoice; 2] = [ThemeChoice::Classic, ThemeChoice::Monokai];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ThemeChoice::Classic => "Classic",
+            ThemeChoice::Monokai => "Monokai",
+        }
+    }
+
+    /// The settings.json spelling.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            ThemeChoice::Classic => "classic",
+            ThemeChoice::Monokai => "monokai",
+        }
+    }
+
+    pub(crate) fn colors(self) -> &'static Theme {
+        match self {
+            ThemeChoice::Classic => &CLASSIC,
+            ThemeChoice::Monokai => &MONOKAI,
+        }
+    }
+}
+
+impl From<String> for ThemeChoice {
+    fn from(value: String) -> Self {
+        ThemeChoice::ALL
+            .into_iter()
+            .find(|choice| choice.key().eq_ignore_ascii_case(value.trim()))
+            .unwrap_or_default()
+    }
+}
+
+impl From<ThemeChoice> for String {
+    fn from(value: ThemeChoice) -> Self {
         value.key().to_string()
     }
 }
@@ -307,6 +361,7 @@ impl Default for AppSettings {
             language: "auto".to_string(),
             compute: ComputeChoice::Cpu,
             bubble_position: BubblePosition::BottomRight,
+            theme: ThemeChoice::Classic,
             microphone: String::new(),
             // Off by default: the app goes online only when the user asks for it.
             check_updates_automatically: false,
@@ -433,6 +488,30 @@ pub(crate) fn select_silence_auto_stop(app: &Arc<AppState>, seconds: u64) {
     save_settings(&settings);
     update_ui(app, |ui| {
         ui.status = format!("Auto-stop on silence: {}.", silence_auto_stop_label(seconds));
+    });
+}
+
+/// Switch to another color theme and repaint everything with it right away: the
+/// application window, the bubble and the tray icon. Popup menus pick it up when
+/// they open.
+pub(crate) fn select_theme(app: &Arc<AppState>, choice: ThemeChoice) {
+    let settings = {
+        let mut settings = app
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        settings.theme = choice;
+        settings.clone()
+    };
+    save_settings(&settings);
+    set_active_theme(choice);
+    // While recording, the animation timer redraws the tray icon in the new colors.
+    if !app.recording.load(Ordering::SeqCst) {
+        refresh_tray_idle(app);
+    }
+    // update_ui repaints the bubble and the application window.
+    update_ui(app, |ui| {
+        ui.status = format!("Theme: {}.", choice.label());
     });
 }
 
@@ -564,6 +643,17 @@ mod tests {
         }
         assert_eq!(BubblePosition::from(" Top-Center ".to_string()), BubblePosition::TopCenter);
         assert_eq!(BubblePosition::from("middle".to_string()), BubblePosition::BottomRight);
+    }
+
+    #[test]
+    fn theme_choice_round_trips_and_defaults_to_classic() {
+        for choice in ThemeChoice::ALL {
+            assert_eq!(ThemeChoice::from(String::from(choice)), choice);
+        }
+        assert_eq!(ThemeChoice::from(" Monokai ".to_string()), ThemeChoice::Monokai);
+        assert_eq!(ThemeChoice::from("solarized".to_string()), ThemeChoice::Classic);
+        let settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.theme, ThemeChoice::Classic);
     }
 
     #[test]

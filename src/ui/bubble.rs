@@ -283,13 +283,14 @@ pub(crate) fn bubble_update_hit(x: i32, y: i32) -> bool {
 /// Round accent badge with an up arrow, lighter while the mouse is over it.
 fn draw_update_badge(buf: &mut [u32], cw: i32, ch: i32, hot: bool) {
     let (cx, cy, r) = (UPDATE_CX, UPDATE_CY, CLOSE_R);
+    let colors = theme();
     let bounds = (cx - r - 2.0, cy - r - 2.0, cx + r + 2.0, cy + r + 2.0);
-    fill_sdf(buf, cw, ch, bounds, (18, 20, 25), 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
-    let fill: Rgb = if hot { (127, 176, 255) } else { (92, 146, 248) };
+    fill_sdf(buf, cw, ch, bounds, colors.badge_ring, 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
+    let fill = if hot { colors.update_badge_hot } else { colors.update_badge };
     fill_sdf(buf, cw, ch, bounds, fill, 1.0, |x, y| (x - cx).hypot(y - cy) - r);
-    // Arrow: a shaft and two wings meeting at the tip.
+    // Arrow: a shaft and two wings meeting at the tip, in the color of the notice badges' labels.
     let (tip, base, wing) = (cy - 4.0, cy + 4.0, 3.2);
-    fill_sdf(buf, cw, ch, bounds, (255, 255, 255), 1.0, |x, y| {
+    fill_sdf(buf, cw, ch, bounds, colors.badge_text, 1.0, |x, y| {
         let shaft = sd_segment(x, y, cx, tip, cx, base);
         let left = sd_segment(x, y, cx - wing, tip + wing, cx, tip);
         let right = sd_segment(x, y, cx + wing, tip + wing, cx, tip);
@@ -317,13 +318,14 @@ pub(crate) fn bubble_close_hit(x: i32, y: i32) -> bool {
 /// Round close badge with an ✕, red while the mouse is over it.
 fn draw_close_badge(buf: &mut [u32], cw: i32, ch: i32, hot: bool) {
     let (cx, cy, r) = (CLOSE_CX, CLOSE_CY, CLOSE_R);
+    let colors = theme();
     let bounds = (cx - r - 2.0, cy - r - 2.0, cx + r + 2.0, cy + r + 2.0);
     // dark ring that separates the badge from the pill edge
-    fill_sdf(buf, cw, ch, bounds, (18, 20, 25), 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
-    let (fill, cross): (Rgb, Rgb) = if hot {
-        ((232, 72, 72), (255, 255, 255))
+    fill_sdf(buf, cw, ch, bounds, colors.badge_ring, 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
+    let (fill, cross) = if hot {
+        (colors.close_hot, colors.badge_glyph_hot)
     } else {
-        ((70, 77, 91), (214, 219, 228))
+        (colors.badge_fill, colors.badge_glyph)
     };
     fill_sdf(buf, cw, ch, bounds, fill, 1.0, |x, y| (x - cx).hypot(y - cy) - r);
     let arm = 3.0;
@@ -353,15 +355,16 @@ pub(crate) fn bubble_record_hit(x: i32, y: i32) -> bool {
 /// square while recording. Its background lightens while the mouse is over it.
 fn draw_record_badge(buf: &mut [u32], cw: i32, ch: i32, recording: bool, hot: bool) {
     let (cx, cy, r) = (RECORD_CX, RECORD_CY, CLOSE_R);
+    let colors = theme();
     let bounds = (cx - r - 2.0, cy - r - 2.0, cx + r + 2.0, cy + r + 2.0);
     // dark ring that separates the badge from the pill edge
-    fill_sdf(buf, cw, ch, bounds, (18, 20, 25), 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
-    let fill: Rgb = if hot { (98, 107, 124) } else { (70, 77, 91) };
+    fill_sdf(buf, cw, ch, bounds, colors.badge_ring, 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
+    let fill = if hot { colors.badge_fill_hot } else { colors.badge_fill };
     fill_sdf(buf, cw, ch, bounds, fill, 1.0, |x, y| (x - cx).hypot(y - cy) - r);
     if recording {
         // Stop: a square with slightly rounded corners.
         let (half, corner) = (3.2, 0.8);
-        let glyph: Rgb = if hot { (255, 255, 255) } else { (214, 219, 228) };
+        let glyph = if hot { colors.badge_glyph_hot } else { colors.badge_glyph };
         fill_sdf(buf, cw, ch, bounds, glyph, 1.0, |x, y| {
             let dx = (x - cx).abs() - (half - corner);
             let dy = (y - cy).abs() - (half - corner);
@@ -369,7 +372,7 @@ fn draw_record_badge(buf: &mut [u32], cw: i32, ch: i32, recording: bool, hot: bo
         });
     } else {
         // Start: the red of the recording status dot.
-        let glyph: Rgb = if hot { (255, 120, 120) } else { (255, 92, 92) };
+        let glyph = if hot { colors.recording_hot } else { colors.recording };
         fill_sdf(buf, cw, ch, bounds, glyph, 1.0, |x, y| (x - cx).hypot(y - cy) - 3.2);
     }
 }
@@ -435,13 +438,14 @@ pub(crate) fn paint_bubble_into(
     let pw = PILL_W as f32;
     let ph = PILL_H as f32;
     let radius = ph / 2.0;
+    let colors = theme();
 
     // soft drop shadow, nudged down a touch; it must stay within BUBBLE_MARGIN
     // (sides: 1 + blur = 9 px, bottom: 2 + blur = 10 px) or it gets clipped
     fill_shadow(buf, cw, ch, px - 1.0, py + 1.0, pw + 2.0, ph + 1.0, radius, 8.0, 0.45);
 
     // glassy pill body with a subtle top-to-bottom gradient
-    fill_round_rect(buf, cw, ch, px, py, pw, ph, radius, (46, 51, 62), (26, 29, 36), 0.98);
+    fill_round_rect(buf, cw, ch, px, py, pw, ph, radius, colors.pill.0, colors.pill.1, 0.98);
     // faint inner highlight along the top edge
     fill_round_rect(
         buf,
@@ -454,19 +458,24 @@ pub(crate) fn paint_bubble_into(
         radius,
         (255, 255, 255),
         (255, 255, 255),
-        0.05,
+        colors.pill_sheen_alpha,
     );
+
+    // A border around the pill while recording.
+    if recording {
+        stroke_round_rect_inside(buf, cw, ch, (px, py, pw, ph), radius, 2.0, colors.pill_recording_border);
+    }
 
     // status dot on the left
     let dot_r = 4.5;
     let dot_cx = px + 15.0;
     let dot_cy = py + ph / 2.0;
-    let (dot_col, dot_a): (Rgb, f32) = if recording {
-        ((255, 92, 92), 0.95)
+    let (dot_col, dot_a) = if recording {
+        (colors.recording, 0.95)
     } else if mic_missing {
-        (MIC_MISSING_RGB, 0.95)
+        (colors.mic_missing, 0.95)
     } else {
-        ((104, 112, 126), 0.7)
+        (colors.status_idle, 0.7)
     };
     fill_round_rect(
         buf,
@@ -492,12 +501,9 @@ pub(crate) fn paint_bubble_into(
     draw_wave_bars(buf, cw, ch, waveform, active, dot_cx + dot_r, px + pw, py, ph);
 }
 
-/// Amber of the "no microphone" state, used by the bubble and the tray icon.
-pub(crate) const MIC_MISSING_RGB: Rgb = (255, 179, 71);
-
 /// Crossed-out microphone glyph, about 22 px tall, centred at (cx, cy).
 fn draw_mic_off(buf: &mut [u32], cw: i32, ch: i32, cx: f32, cy: f32) {
-    let color = MIC_MISSING_RGB;
+    let color = theme().mic_missing;
     let alpha = 0.95;
     // capsule
     fill_round_rect(buf, cw, ch, cx - 4.0, cy - 11.0, 8.0, 13.0, 4.0, color, color, alpha);
@@ -517,7 +523,7 @@ fn draw_mic_off(buf: &mut [u32], cw: i32, ch: i32, cx: f32, cy: f32) {
     // slash with a gap in the pill colour, so it reads as crossed out
     let (ax, ay, bx, by) = (cx - 8.0, cy - 11.0, cx + 8.0, cy + 10.0);
     let slash_box = (ax - 4.0, ay - 4.0, bx + 4.0, by + 4.0);
-    fill_sdf(buf, cw, ch, slash_box, (36, 40, 49), 1.0, |x, y| {
+    fill_sdf(buf, cw, ch, slash_box, theme().pill_gap, 1.0, |x, y| {
         sd_segment(x, y, ax, ay, bx, by) - 2.6
     });
     fill_sdf(buf, cw, ch, slash_box, color, alpha, |x, y| {
@@ -678,11 +684,7 @@ pub(crate) fn draw_wave_bars(
     let cy = py + ph / 2.0;
     let max_half = ph / 2.0 - 8.0;
     let min_half = 1.3;
-    let (top, bot): (Rgb, Rgb) = if active {
-        ((150, 192, 255), (86, 148, 250))
-    } else {
-        ((78, 86, 100), (60, 66, 78))
-    };
+    let (top, bot) = if active { theme().wave_active } else { theme().wave_idle };
     let alpha = if active { 0.97 } else { 0.5 };
     for (i, &lvl) in wave.iter().enumerate() {
         let v = if active { lvl.clamp(0.0, 1.0) } else { 0.0 };

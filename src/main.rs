@@ -242,6 +242,7 @@ pub(crate) fn run_app() -> Result<()> {
 
     let settings = load_settings();
     save_settings(&settings);
+    set_active_theme(settings.theme);
     apply_startup_setting(settings.start_with_windows);
     remove_update_leftovers();
     ensure_sound_assets();
