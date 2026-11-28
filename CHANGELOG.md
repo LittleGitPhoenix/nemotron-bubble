@@ -5,6 +5,17 @@ All notable changes to **Nemotron Bubble** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ___
 
+## 1.2.0
+
+📅 _unreleased_
+✏️ _LittlePhoenix_
+
+### Added
+
+- A start and stop button on the floating bubble, left of the close button. Like the close button it only appears while the mouse is over the bubble. It shows a red dot while idle and a square while recording, and its tooltip names the action. It works regardless of *Bubble click opens window*.
+
+___
+
 ## 1.1.0
 
 📅 _2026-11-28_

@@ -73,6 +73,14 @@ pub(crate) fn handle_click(x: i32, y: i32) {
         handle_command(IDM_QUIT);
         return;
     }
+    // The record badge is shown on hover as well, so the same holds for it.
+    if bubble_record_hit(x, y) {
+        toggle_recording();
+        unsafe {
+            refresh_bubble_tooltip(hwnd_from_app(app));
+        }
+        return;
+    }
     if UPDATE_BADGE_SHOWN.load(Ordering::SeqCst) && bubble_update_hit(x, y) {
         open_update_panel(app, WindowOrigin::Bubble);
         return;
@@ -249,6 +257,7 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
             draw_update_badge(buf, WIDTH, HEIGHT, UPDATE_HOVER.load(Ordering::SeqCst));
         }
         if BUBBLE_HOVER.load(Ordering::SeqCst) {
+            draw_record_badge(buf, WIDTH, HEIGHT, recording, RECORD_HOVER.load(Ordering::SeqCst));
             draw_close_badge(buf, WIDTH, HEIGHT, CLOSE_HOVER.load(Ordering::SeqCst));
         }
     }
@@ -325,8 +334,48 @@ fn draw_close_badge(buf: &mut [u32], cw: i32, ch: i32, hot: bool) {
     });
 }
 
-/// WM_MOUSEMOVE on the bubble: show the close badge and highlight it under the
-/// mouse. Asks for WM_MOUSELEAVE so the badge disappears again.
+// --- Record badge -------------------------------------------------------------
+
+/// Centre of the record badge: left of the close badge on the pill's top edge, with
+/// the same radius. Like the close badge it is shown only while the mouse is over
+/// the bubble. The hit areas of both badges are 2 px apart.
+const RECORD_CX: f32 = CLOSE_CX - 22.0;
+const RECORD_CY: f32 = CLOSE_CY;
+/// The mouse is over the record badge.
+static RECORD_HOVER: AtomicBool = AtomicBool::new(false);
+
+/// True when (x, y) in bubble window coordinates hits the record badge.
+pub(crate) fn bubble_record_hit(x: i32, y: i32) -> bool {
+    (x as f32 + 0.5 - RECORD_CX).hypot(y as f32 + 0.5 - RECORD_CY) <= CLOSE_R + 2.0
+}
+
+/// Round badge that starts or stops the dictation: a red dot while idle and a
+/// square while recording. Its background lightens while the mouse is over it.
+fn draw_record_badge(buf: &mut [u32], cw: i32, ch: i32, recording: bool, hot: bool) {
+    let (cx, cy, r) = (RECORD_CX, RECORD_CY, CLOSE_R);
+    let bounds = (cx - r - 2.0, cy - r - 2.0, cx + r + 2.0, cy + r + 2.0);
+    // dark ring that separates the badge from the pill edge
+    fill_sdf(buf, cw, ch, bounds, (18, 20, 25), 0.9, |x, y| (x - cx).hypot(y - cy) - (r + 1.2));
+    let fill: Rgb = if hot { (98, 107, 124) } else { (70, 77, 91) };
+    fill_sdf(buf, cw, ch, bounds, fill, 1.0, |x, y| (x - cx).hypot(y - cy) - r);
+    if recording {
+        // Stop: a square with slightly rounded corners.
+        let (half, corner) = (3.2, 0.8);
+        let glyph: Rgb = if hot { (255, 255, 255) } else { (214, 219, 228) };
+        fill_sdf(buf, cw, ch, bounds, glyph, 1.0, |x, y| {
+            let dx = (x - cx).abs() - (half - corner);
+            let dy = (y - cy).abs() - (half - corner);
+            dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - corner
+        });
+    } else {
+        // Start: the red of the recording status dot.
+        let glyph: Rgb = if hot { (255, 120, 120) } else { (255, 92, 92) };
+        fill_sdf(buf, cw, ch, bounds, glyph, 1.0, |x, y| (x - cx).hypot(y - cy) - 3.2);
+    }
+}
+
+/// WM_MOUSEMOVE on the bubble: show the record and close badges and highlight
+/// the one under the mouse. Asks for WM_MOUSELEAVE so the badges disappear again.
 pub(crate) unsafe fn bubble_mouse_move(hwnd: HWND, x: i32, y: i32) {
     if !BUBBLE_HOVER.swap(true, Ordering::SeqCst) {
         let mut track = TRACKMOUSEEVENT {
@@ -342,6 +391,11 @@ pub(crate) unsafe fn bubble_mouse_move(hwnd: HWND, x: i32, y: i32) {
     if CLOSE_HOVER.swap(hot, Ordering::SeqCst) != hot {
         render_bubble(hwnd);
     }
+    let record_hot = bubble_record_hit(x, y);
+    if RECORD_HOVER.swap(record_hot, Ordering::SeqCst) != record_hot {
+        render_bubble(hwnd);
+        refresh_bubble_tooltip(hwnd);
+    }
     let update_hot = UPDATE_BADGE_SHOWN.load(Ordering::SeqCst) && bubble_update_hit(x, y);
     if UPDATE_HOVER.swap(update_hot, Ordering::SeqCst) != update_hot {
         render_bubble(hwnd);
@@ -349,11 +403,12 @@ pub(crate) unsafe fn bubble_mouse_move(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
-/// WM_MOUSELEAVE on the bubble: hide the close badge.
+/// WM_MOUSELEAVE on the bubble: hide the record and close badges.
 pub(crate) unsafe fn bubble_mouse_leave(hwnd: HWND) {
     BUBBLE_HOVER.store(false, Ordering::SeqCst);
     CLOSE_HOVER.store(false, Ordering::SeqCst);
-    if UPDATE_HOVER.swap(false, Ordering::SeqCst) {
+    let record_was_hot = RECORD_HOVER.swap(false, Ordering::SeqCst);
+    if UPDATE_HOVER.swap(false, Ordering::SeqCst) || record_was_hot {
         refresh_bubble_tooltip(hwnd);
     }
     render_bubble(hwnd);
@@ -569,9 +624,10 @@ pub(crate) unsafe fn sync_indicators(hwnd: HWND) {
     }
 }
 
-/// The bubble's tooltip has a single tool, the whole window. It names the
-/// available update while the mouse is over the update badge, else the reason
-/// for a missing microphone, and stays off otherwise.
+/// The bubble's tooltip has a single tool, the whole window. It names the action
+/// of the record badge while the mouse is over it, the available update while the
+/// mouse is over the update badge, else the reason for a missing microphone, and
+/// stays off otherwise.
 unsafe fn refresh_bubble_tooltip(hwnd: HWND) {
     let tooltip = BUBBLE_TOOLTIP.load(Ordering::SeqCst) as HWND;
     let Some(app) = APP.get() else {
@@ -581,7 +637,11 @@ unsafe fn refresh_bubble_tooltip(hwnd: HWND) {
         return;
     }
     let update = pending_update_version(app).filter(|_| UPDATE_HOVER.load(Ordering::SeqCst));
+    let recording = app.recording.load(Ordering::SeqCst);
     let text = match (update, lock_ui(app).mic_error.clone()) {
+        _ if RECORD_HOVER.load(Ordering::SeqCst) => {
+            if recording { "Stop dictation" } else { "Start dictation" }.to_string()
+        }
         (Some(version), _) => format!("Update to {version} available. Click for details."),
         (None, Some(reason)) => format!(
             "No microphone available\r\nReason: {reason}\r\n\r\n\
@@ -830,5 +890,44 @@ mod tests {
         let (red, blue) = (((pixel >> 16) & 0xff) as i32, (pixel & 0xff) as i32);
         assert!(blue - red > 100, "The badge is not accent blue: {pixel:08x}.");
         assert_eq!(buffer[(close_y * WIDTH + close_x) as usize], 0, "The update badge reaches the close badge.");
+    }
+
+    #[test]
+    fn record_badge_sits_left_of_the_close_badge_without_overlapping_it() {
+        let reach = CLOSE_R + 2.0;
+        assert!(RECORD_CX < CLOSE_CX && RECORD_CY == CLOSE_CY);
+        assert!(RECORD_CX - reach > UPDATE_CX + reach, "The record badge reaches the update badge.");
+
+        // The hit areas are disjoint, so a click never reaches the wrong badge.
+        let (record_x, record_y) = (RECORD_CX as i32, RECORD_CY as i32);
+        let (close_x, close_y) = (CLOSE_CX as i32, CLOSE_CY as i32);
+        assert!(CLOSE_CX - RECORD_CX > 2.0 * reach);
+        assert!(bubble_record_hit(record_x, record_y) && !bubble_close_hit(record_x, record_y));
+        assert!(bubble_close_hit(close_x, close_y) && !bubble_record_hit(close_x, close_y));
+
+        let red_minus_blue = |pixel: u32| ((pixel >> 16) & 0xff) as i32 - (pixel & 0xff) as i32;
+        for recording in [false, true] {
+            let mut buffer = vec![0u32; (WIDTH * HEIGHT) as usize];
+            draw_record_badge(&mut buffer, WIDTH, HEIGHT, recording, false);
+            for y in 0..HEIGHT {
+                for x in 0..WIDTH {
+                    if buffer[(y * WIDTH + x) as usize] != 0 {
+                        let distance = (x as f32 + 0.5 - RECORD_CX).hypot(y as f32 + 0.5 - RECORD_CY);
+                        assert!(distance <= CLOSE_R + 3.0, "Pixel {x},{y} is {distance} px from the badge centre.");
+                    }
+                }
+            }
+            // A red dot while idle, a light gray square while recording. The pixel
+            // near a corner of the square lies outside the dot.
+            let centre = buffer[(record_y * WIDTH + record_x) as usize];
+            let corner = buffer[((record_y + 2) * WIDTH + record_x + 2) as usize];
+            if recording {
+                assert!(red_minus_blue(centre).abs() < 40, "The stop square is not gray: {centre:08x}.");
+                assert!(corner & 0xff > 180, "The stop square has no corner: {corner:08x}.");
+            } else {
+                assert!(red_minus_blue(centre) > 100, "The start dot is not red: {centre:08x}.");
+                assert!(corner & 0xff < 120, "The start dot is square: {corner:08x}.");
+            }
+        }
     }
 }
