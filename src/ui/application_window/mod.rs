@@ -24,6 +24,8 @@ pub(crate) const WINDOW_HEIGHT: i32 = 822;
 // Space below the card. It holds the version label at the bottom right and leaves room
 // below it for the window border of themes that have one.
 pub(crate) const WINDOW_FOOTER_H: i32 = 42;
+// The radius of the window's rounded corners.
+pub(crate) const WINDOW_CORNER_RADIUS: f32 = 9.0;
 pub(crate) const WINDOW_CARD_LEFT: i32 = 20;
 pub(crate) const WINDOW_CARD_TOP: i32 = 118;
 // Content area inside the card.
@@ -273,7 +275,8 @@ pub(crate) unsafe fn place_application_window(hwnd: HWND, origin: WindowOrigin) 
 }
 
 pub(crate) unsafe fn apply_application_window_rounding(hwnd: HWND) {
-    let region = CreateRoundRectRgn(0, 0, WINDOW_WIDTH + 1, WINDOW_HEIGHT + 1, 18, 18);
+    let corner_diameter = (WINDOW_CORNER_RADIUS * 2.0) as i32;
+    let region = CreateRoundRectRgn(0, 0, WINDOW_WIDTH + 1, WINDOW_HEIGHT + 1, corner_diameter, corner_diameter);
     if region != null_mut() {
         SetWindowRgn(hwnd, region, 1);
     }

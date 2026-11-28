@@ -57,7 +57,7 @@ cargo build --release
 # Run it
 cargo run --release
 
-# Regenerate the README art in docs\ (bubble.png, demo.gif, one image per tab of the application window: window-history.png, window-model.png, window-settings.png, and the update panel: window-update.png)
+# Regenerate the README art in docs\ (bubble.png, demo.gif, one image per tab of the application window, split diagonally into the Classic and Monokai themes: window-history.png, window-model.png, window-settings.png, and the update panel: window-update.png)
 cargo run --release --features assets -- --render-assets docs
 
 # Regenerate the exe icon (embedded by build.rs together with the version info)

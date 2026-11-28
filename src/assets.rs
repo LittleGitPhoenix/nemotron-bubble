@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `bubble.png` | the floating bubble on transparency, with its soft shadow |
 //! | `demo.gif` | the waveform pulsing on a gradient, as a seamless loop |
-//! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data |
+//! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data, split diagonally into *Classic* (top left) and *Monokai* (bottom right) |
 //! | `window-update.png` | the update panel over the Model tab, offering the next minor version |
 //!
 //! Run with `cargo run --release --features assets -- --render-assets docs`. The exe
@@ -104,8 +104,10 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         };
         let model_status = "Loaded: Multilingual (German) · CPU";
         let update_status = format!("Nemotron Bubble {next} is available.");
-        for (tab, name, settings, status, model_status, update) in [
-            (TAB_HISTORY, "window-history.png", AppSettings::default(), ready.as_str(), "", UpdateView::default()),
+        // The tabs in the README table are split diagonally into Classic (top left) and
+        // Monokai (bottom right). The update panel is shown in Classic only.
+        for (tab, name, settings, status, model_status, update, split) in [
+            (TAB_HISTORY, "window-history.png", AppSettings::default(), ready.as_str(), "", UpdateView::default(), true),
             (
                 TAB_MODEL,
                 "window-model.png",
@@ -113,11 +115,18 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                 "Downloading the English model...",
                 model_status,
                 UpdateView::default(),
+                true,
             ),
-            (TAB_SETTINGS, "window-settings.png", AppSettings::default(), ready.as_str(), "", UpdateView::default()),
-            (TAB_MODEL, "window-update.png", multilingual, update_status.as_str(), model_status, update_offered),
+            (TAB_SETTINGS, "window-settings.png", AppSettings::default(), ready.as_str(), "", UpdateView::default(), true),
+            (TAB_MODEL, "window-update.png", multilingual, update_status.as_str(), model_status, update_offered, false),
         ] {
-            if let Some(mut canvas) = unsafe { Canvas::new(cw, ch) } {
+            let themes: &[ThemeChoice] = if split { &[ThemeChoice::Classic, ThemeChoice::Monokai] } else { &[ThemeChoice::Classic] };
+            let mut renders: Vec<Vec<u8>> = Vec::new();
+            for &choice in themes {
+                set_active_theme(choice);
+                let Some(mut canvas) = (unsafe { Canvas::new(cw, ch) }) else {
+                    continue;
+                };
                 let view = HistoryView {
                     items: &history,
                     scroll: 0,
@@ -159,9 +168,15 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                         tab,
                     )
                 };
-                let rgba = window_to_rgba(canvas.pixels(), cw as usize, ch as usize, 16.0);
-                write_png(&dir.join(name), cw as u32, ch as u32, &rgba)?;
+                renders.push(window_to_rgba(canvas.pixels(), cw as usize, ch as usize, WINDOW_CORNER_RADIUS));
             }
+            set_active_theme(ThemeChoice::Classic);
+            let rgba = match renders.as_slice() {
+                [classic, monokai] => split_diagonally(classic, monokai, cw as usize, ch as usize),
+                [single] => single.clone(),
+                _ => continue,
+            };
+            write_png(&dir.join(name), cw as u32, ch as u32, &rgba)?;
         }
     }
 
@@ -309,6 +324,29 @@ pub(crate) fn window_to_rgba(buf: &[u32], w: usize, h: usize, radius: f32) -> Ve
             out[i + 1] = ((p >> 8) & 0xff) as u8;
             out[i + 2] = (p & 0xff) as u8;
             out[i + 3] = (cov * 255.0) as u8;
+        }
+    }
+    out
+}
+
+/// Combine two RGBA images of the same size along the diagonal from the bottom-left to
+/// the top-right corner: `top_left` above it, `bottom_right` below it, with an
+/// anti-aliased seam.
+#[cfg(feature = "assets")]
+pub(crate) fn split_diagonally(top_left: &[u8], bottom_right: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let (width, height) = (w as f32, h as f32);
+    // The distance in pixels from the diagonal, positive below it.
+    let normal_length = (1.0 / (width * width) + 1.0 / (height * height)).sqrt();
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let distance = ((x as f32 + 0.5) / width + (y as f32 + 0.5) / height - 1.0) / normal_length;
+            let weight = (0.5 + distance).clamp(0.0, 1.0);
+            let i = (y * w + x) * 4;
+            for channel in i..i + 4 {
+                let mixed = top_left[channel] as f32 * (1.0 - weight) + bottom_right[channel] as f32 * weight;
+                out[channel] = mixed.round() as u8;
+            }
         }
     }
     out
