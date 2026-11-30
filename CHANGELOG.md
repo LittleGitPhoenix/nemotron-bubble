@@ -7,7 +7,7 @@ ___
 
 ## 1.2.0
 
-📅 _unreleased_
+📅 _2026-11-30_
 ✏️ _LittlePhoenix_
 
 ### Added

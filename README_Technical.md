@@ -37,6 +37,7 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/ui/application_window/update_panel.rs` | The update panel over the card and the version pill in the footer |
 | `src/ui/application_window/widgets.rs` | Controls shared by the tabs: toggles, buttons, segmented controls, scrollbar |
 | `src/ui/tray.rs` | Tray icon and tray menu |
+| `src/ui/menu.rs` | Popup menus in the colors of the theme. They stay native Win32 menus, but every entry is owner-drawn. |
 | `src/ui/window.rs` | Window class, message loop, message dispatch |
 
 Every module starts with `use crate::*;`, so all items are available in every file.
