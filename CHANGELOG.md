@@ -31,6 +31,8 @@ ___
 - The models are named *Nemotron English*, *Nemotron Multilingual*, *Unified English*, *Unified Multilingual* and *Predefined folder* everywhere. The line under *Speech model* shows the state only, e.g. *Loaded, German · CPU*, because the list highlights the model.
 - A *Predefined folder* may hold any of the four models. The app recognizes the model from its files.
 - *Preload Nemotron* is called *Preload the model*.
+- The scrollbars of the *History*, *Dictation* and *Settings* tabs can be dragged. A click on the track beside the thumb scrolls by one page.
+- The application window is 12 px wider, so the scrollbar no longer touches the content next to it.
 
 ### Fixed
 

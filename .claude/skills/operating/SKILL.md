@@ -50,6 +50,7 @@ $w = '<scratch>\nemotron-bubble\<chat>\app'
 | `Open-Window.ps1` | Opens the application window via the tray-click message (works with the bubble hidden), `-Close` closes it, `-Bubble` clicks the bubble instead. Idempotent. |
 | `Invoke-Target.ps1` | Clicks a named element (`-List` prints all). Opens the window, switches the tab and scrolls the Dictation and Settings tabs as needed. `-List -ProcessId <n>` includes the Dictation rows as that instance places them. `-X -Y [-Tab]` clicks raw window pixels. |
 | `Send-Wheel.ps1` | Scrolls the active tab, `-Notches` positive is down. One notch is 60 px. |
+| `Send-Drag.ps1` | Drags with the left button from `-FromX -FromY` to `-ToX -ToY` (window pixels), e.g. the scrollbar thumb at X 366. A press on the track beside the thumb scrolls one view. |
 | `Select-MenuItem.ps1` | Picks an entry of the open popup menu: `-Index n` (Down n times, then Enter), `-Cancel`. `-Tray` opens the tray menu first, `-Right -SubIndex m` goes into a submenu. |
 | `Get-Screenshot.ps1` | Application window via `PrintWindow` (no focus needed, no popups). `-Screen` adds open popup menus (screen capture). `-Window Bubble`, `-Delay <seconds>` (e.g. `0.5`, at most 60), `-Crop x,y,w,h`, `-Zoom n`. |
 | `Get-State.ps1` | `config\settings.json`, the end of the log (`-Log n`, `-Grep`), `-WaitFor <regex> -Timeout s` waits for a new log line, `-Models` lists the model folders with version. |
@@ -74,7 +75,7 @@ The coordinates mirror the layout constants in `src/ui/application_window/*.rs`.
 
 ## Facts about the app
 
-- There are no UI Automation elements. Everything is custom-drawn into two windows of class `NemotronBubbleWindow`: the bubble (title "Nemotron Floating Bubble", it also receives the tray icon's messages) and the application window ("Nemotron Bubble", 392 x 822, no frame, so window and client pixels are the same). The scripts always find them by process id, because the user's own instance has the same class and titles.
+- There are no UI Automation elements. Everything is custom-drawn into two windows of class `NemotronBubbleWindow`: the bubble (title "Nemotron Floating Bubble", it also receives the tray icon's messages) and the application window ("Nemotron Bubble", 404 x 822, no frame, so window and client pixels are the same). The scripts always find them by process id, because the user's own instance has the same class and titles.
 - A button-up without a preceding drag counts as a click. Popup menus (`TrackPopupMenu`) block the app until closed and only react to keys.
 - The application window opens next to the bubble after a bubble click and next to the mouse cursor after a tray click.
 - The app applies `start_with_windows` at every start: true points the Windows autostart entry (`HKCU\...\Run\NemotronBubble`) at the running exe, false removes the entry only if it points to this exe. The default is false. `Start-Nemotron.ps1` forces it to false and afterwards restores the entry to what it was before the start, so a test never changes the user's autostart. If it reports a restore, say so.

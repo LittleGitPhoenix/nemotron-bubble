@@ -116,18 +116,111 @@ pub(crate) fn segment_rect(track: RectI, index: usize, count: usize) -> RectI {
 }
 
 
-/// Thin vertical scrollbar (track and thumb) at `x`, spanning `top` to `top + view_h`.
-/// Drawn only when the content is taller than the view.
-pub(crate) fn draw_scrollbar(buf: &mut [u32], cw: i32, ch: i32, x: i32, top: i32, view_h: i32, content_h: i32, scroll: i32) {
-    if content_h <= view_h {
+// The scrollbar sits in the card's right padding, 12 px right of the content, so rows
+// that end at WINDOW_INNER_RIGHT keep a visible gap to it.
+pub(crate) const SCROLLBAR_X: i32 = WINDOW_INNER_RIGHT + 12;
+pub(crate) const SCROLLBAR_WIDTH: i32 = 4;
+const SCROLLBAR_MIN_THUMB_H: f32 = 24.0;
+
+/// A thin vertical scrollbar: where its track is and what it scrolls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Scrollbar {
+    pub(crate) track_top: i32,
+    pub(crate) track_h: i32,
+    /// Height of the visible part of the content.
+    pub(crate) view_h: i32,
+    pub(crate) content_h: i32,
+    pub(crate) scroll: i32,
+}
+
+impl Scrollbar {
+    /// Only content taller than the view has a scrollbar.
+    pub(crate) fn visible(&self) -> bool {
+        self.content_h > self.view_h
+    }
+
+    fn max_scroll(&self) -> i32 {
+        (self.content_h - self.view_h).max(0)
+    }
+
+    fn thumb_h(&self) -> f32 {
+        let track_h = self.track_h as f32;
+        (track_h * self.view_h as f32 / self.content_h.max(1) as f32)
+            .max(SCROLLBAR_MIN_THUMB_H)
+            .min(track_h)
+    }
+
+    /// Top and height of the thumb.
+    pub(crate) fn thumb(&self) -> (f32, f32) {
+        let thumb_h = self.thumb_h();
+        let max = self.max_scroll();
+        let progress = if max == 0 { 0.0 } else { self.scroll.clamp(0, max) as f32 / max as f32 };
+        (self.track_top as f32 + (self.track_h as f32 - thumb_h) * progress, thumb_h)
+    }
+
+    /// The track as a hit-test rectangle.
+    pub(crate) fn track_rect(&self) -> RectI {
+        RectI {
+            left: SCROLLBAR_X,
+            top: self.track_top,
+            right: SCROLLBAR_X + SCROLLBAR_WIDTH - 1,
+            bottom: self.track_top + self.track_h - 1,
+        }
+    }
+
+    /// The scroll offset that puts the thumb's top at `thumb_top`, clamped to the content.
+    pub(crate) fn scroll_for_thumb_top(&self, thumb_top: f32) -> i32 {
+        let free = self.track_h as f32 - self.thumb_h();
+        if free <= 0.0 {
+            return 0;
+        }
+        let progress = (thumb_top - self.track_top as f32) / free;
+        ((progress * self.max_scroll() as f32).round() as i32).clamp(0, self.max_scroll())
+    }
+}
+
+/// Draw `bar` (track and thumb) when its content is taller than the view.
+pub(crate) fn draw_scrollbar(buf: &mut [u32], cw: i32, ch: i32, bar: &Scrollbar) {
+    if !bar.visible() {
         return;
     }
-    let track_x = x as f32;
-    let track_top = top as f32;
-    let track_h = view_h as f32;
-    let thumb_h = (track_h * view_h as f32 / content_h as f32).max(24.0);
-    let thumb_top = track_top + (track_h - thumb_h) * scroll as f32 / (content_h - view_h) as f32;
+    let (thumb_top, thumb_h) = bar.thumb();
     let (track, thumb) = (theme().scrollbar_track, theme().scrollbar_thumb);
-    fill_round_rect(buf, cw, ch, track_x, track_top, 4.0, track_h, 2.0, track, track, 1.0);
-    fill_round_rect(buf, cw, ch, track_x, thumb_top, 4.0, thumb_h, 2.0, thumb, thumb, 1.0);
+    let (x, width) = (SCROLLBAR_X as f32, SCROLLBAR_WIDTH as f32);
+    fill_round_rect(buf, cw, ch, x, bar.track_top as f32, width, bar.track_h as f32, 2.0, track, track, 1.0);
+    fill_round_rect(buf, cw, ch, x, thumb_top, width, thumb_h, 2.0, thumb, thumb, 1.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(scroll: i32) -> Scrollbar {
+        Scrollbar { track_top: 100, track_h: 400, view_h: 424, content_h: 1000, scroll }
+    }
+
+    #[test]
+    fn the_thumb_maps_back_to_its_scroll_offset() {
+        for scroll in [0, 1, 123, 300, 575, 576] {
+            let bar = bar(scroll);
+            let (thumb_top, _) = bar.thumb();
+            assert_eq!(bar.scroll_for_thumb_top(thumb_top), scroll);
+        }
+    }
+
+    #[test]
+    fn dragging_the_thumb_past_the_track_clamps_the_scroll() {
+        let bar = bar(200);
+        assert_eq!(bar.scroll_for_thumb_top(-500.0), 0);
+        assert_eq!(bar.scroll_for_thumb_top(5000.0), 576);
+    }
+
+    #[test]
+    fn the_thumb_stays_inside_the_track() {
+        for scroll in [0, 576, 9999] {
+            let bar = bar(scroll);
+            let (thumb_top, thumb_h) = bar.thumb();
+            assert!(thumb_top >= 100.0 && thumb_top + thumb_h <= 500.0, "scroll {scroll}");
+        }
+    }
 }

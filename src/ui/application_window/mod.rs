@@ -15,11 +15,13 @@ pub(crate) use settings_tab::*;
 pub(crate) use update_panel::*;
 pub(crate) use widgets::*;
 
+use std::cell::Cell;
+
 use crate::*;
 
 // Application window: header, a tab bar (History | Dictation | Settings) and one card
 // that shows the active tab. The width fits one column of settings rows.
-pub(crate) const WINDOW_WIDTH: i32 = 392;
+pub(crate) const WINDOW_WIDTH: i32 = 404;
 pub(crate) const WINDOW_HEIGHT: i32 = 822;
 // Space below the card. It holds the version label at the bottom right and leaves room
 // below it for the window border of themes that have one.
@@ -28,9 +30,10 @@ pub(crate) const WINDOW_FOOTER_H: i32 = 42;
 pub(crate) const WINDOW_CORNER_RADIUS: f32 = 9.0;
 pub(crate) const WINDOW_CARD_LEFT: i32 = 20;
 pub(crate) const WINDOW_CARD_TOP: i32 = 118;
-// Content area inside the card.
+// Content area inside the card. The right padding is wider than the left one, because it
+// also holds the scrollbar (SCROLLBAR_X).
 pub(crate) const WINDOW_INNER_LEFT: i32 = 40;
-pub(crate) const WINDOW_INNER_RIGHT: i32 = WINDOW_WIDTH - 40;
+pub(crate) const WINDOW_INNER_RIGHT: i32 = WINDOW_WIDTH - 52;
 pub(crate) const TAB_BAR_TOP: i32 = 78;
 pub(crate) const TAB_BAR_BOTTOM: i32 = 108;
 pub(crate) const TAB_LABELS: [&str; 3] = ["History", "Dictation", "Settings"];
@@ -365,6 +368,118 @@ pub(crate) fn set_settings_tab(app: &Arc<AppState>, tab: usize) {
     }
 }
 
+
+/// A press on the scrollbar, held until the button is released. `grab_offset` is the
+/// distance from the thumb's top to the press when the thumb was grabbed, and None when
+/// the press paged the track instead.
+#[derive(Clone, Copy)]
+struct ScrollbarPress {
+    grab_offset: Option<f32>,
+}
+
+thread_local! {
+    // Only the UI thread handles mouse messages.
+    static SCROLLBAR_PRESS: Cell<Option<ScrollbarPress>> = const { Cell::new(None) };
+}
+
+/// The scrollbar of the active tab, or None when the tab does not scroll or an overlay
+/// (update panel, model notice) covers the card.
+fn active_scrollbar(app: &Arc<AppState>, tab: usize) -> Option<Scrollbar> {
+    let update = update_view(app);
+    if update.state.panel_open && update.state.available.is_some() {
+        return None;
+    }
+    let bar = match tab {
+        TAB_HISTORY => {
+            let content_h = app.history_content_h.load(Ordering::SeqCst);
+            let max = (content_h - (HISTORY_LIST_BOTTOM - HISTORY_LIST_TOP)).max(0);
+            history_scrollbar(content_h, app.history_scroll.load(Ordering::SeqCst).clamp(0, max))
+        }
+        TAB_MODEL => {
+            if lock_ui(app).model_notice.is_some() {
+                return None;
+            }
+            dictation_scrollbar(&settings_snapshot(app), dictation_tab_scroll(app))
+        }
+        _ => settings_scrollbar(settings_tab_scroll(app)),
+    };
+    bar.visible().then_some(bar)
+}
+
+/// Scroll the active tab by `delta` pixels.
+pub(crate) fn scroll_active_tab(app: &Arc<AppState>, delta: i32) {
+    match app.settings_tab.load(Ordering::SeqCst) {
+        TAB_HISTORY => scroll_history(app, delta),
+        TAB_MODEL => scroll_dictation_tab(app, delta),
+        _ => scroll_settings_tab(app, delta),
+    }
+}
+
+/// A button press at `x`, `y` in the application window. A press on the thumb starts
+/// dragging it, a press on the track beside it scrolls by one view toward the press.
+/// Returns true when the press hit the scrollbar.
+pub(crate) fn begin_scrollbar_press(hwnd: HWND, x: i32, y: i32) -> bool {
+    let Some(app) = APP.get() else {
+        return false;
+    };
+    let Some(bar) = active_scrollbar(app, app.settings_tab.load(Ordering::SeqCst)) else {
+        return false;
+    };
+    if !bar.track_rect().contains(x, y) {
+        return false;
+    }
+    let (thumb_top, thumb_h) = bar.thumb();
+    let y = y as f32;
+    let grab_offset = if y < thumb_top {
+        scroll_active_tab(app, -bar.view_h);
+        None
+    } else if y > thumb_top + thumb_h {
+        scroll_active_tab(app, bar.view_h);
+        None
+    } else {
+        Some(y - thumb_top)
+    };
+    // The capture keeps the moves and the release coming while the cursor is outside.
+    unsafe {
+        SetCapture(hwnd);
+    }
+    SCROLLBAR_PRESS.with(|press| press.set(Some(ScrollbarPress { grab_offset })));
+    true
+}
+
+/// A mouse move to window `y` while the button is held. Moves a grabbed thumb along.
+/// Returns true while a scrollbar press is held.
+pub(crate) fn continue_scrollbar_press(y: i32) -> bool {
+    let Some(press) = SCROLLBAR_PRESS.with(Cell::get) else {
+        return false;
+    };
+    let Some(app) = APP.get() else {
+        return true;
+    };
+    if let Some(grab_offset) = press.grab_offset {
+        if let Some(bar) = active_scrollbar(app, app.settings_tab.load(Ordering::SeqCst)) {
+            let target = bar.scroll_for_thumb_top(y as f32 - grab_offset);
+            scroll_active_tab(app, target - bar.scroll);
+        }
+    }
+    true
+}
+
+/// The button release. Returns true when it ended a scrollbar press, which is no click.
+pub(crate) fn end_scrollbar_press() -> bool {
+    let Some(_) = SCROLLBAR_PRESS.with(Cell::take) else {
+        return false;
+    };
+    unsafe {
+        ReleaseCapture();
+    }
+    true
+}
+
+/// The window lost the mouse capture (e.g. to a popup), so the press is over.
+pub(crate) fn cancel_scrollbar_press() {
+    SCROLLBAR_PRESS.with(|press| press.set(None));
+}
 
 pub(crate) fn handle_application_window_click(x: i32, y: i32) {
     let Some(app) = APP.get() else {

@@ -1,5 +1,5 @@
 # Named click targets of the application window: tab and center point in window pixels.
-# They mirror the layout constants in src/ui/application_window/*.rs (window 392 x 822).
+# They mirror the layout constants in src/ui/application_window/*.rs (window 404 x 822).
 # UPDATE THIS TABLE WHENEVER THE LAYOUT CHANGES, then check each changed entry with a screenshot.
 #
 # The Dictation and Settings tabs scroll. Their entries are in content coordinates (the position at
@@ -12,16 +12,16 @@ $script:ViewBottom = 780          # rows whose center lies below this need the t
 
 $script:Targets = [ordered]@{
 	# frame (all tabs)
-	'Close'                = @{ Tab = $null; X = 358; Y = 34 }
-	'Tab:History'          = @{ Tab = $null; X = 78; Y = 93 }
-	'Tab:Dictation'        = @{ Tab = $null; X = 195; Y = 93 }
-	'Tab:Settings'         = @{ Tab = $null; X = 312; Y = 93 }
-	'Footer:Update'        = @{ Tab = $null; X = 333; Y = 799 } # the pill of an available update, opens the update panel
+	'Close'                = @{ Tab = $null; X = 370; Y = 34 }
+	'Tab:History'          = @{ Tab = $null; X = 80; Y = 93 }
+	'Tab:Dictation'        = @{ Tab = $null; X = 201; Y = 93 }
+	'Tab:Settings'         = @{ Tab = $null; X = 322; Y = 93 }
+	'Footer:Update'        = @{ Tab = $null; X = 345; Y = 799 } # the pill of an available update, opens the update panel
 
 	# Update panel (over the card of any tab while it is open, callout top 236)
-	'Update:Now'           = @{ Tab = $null; X = 196; Y = 439 } # Update now / Retry, and Cancel while downloading
-	'Update:Skip'          = @{ Tab = $null; X = 120; Y = 481 }
-	'Update:Later'         = @{ Tab = $null; X = 272; Y = 481 }
+	'Update:Now'           = @{ Tab = $null; X = 202; Y = 439 } # Update now / Retry, and Cancel while downloading
+	'Update:Skip'          = @{ Tab = $null; X = 123; Y = 481 }
+	'Update:Later'         = @{ Tab = $null; X = 278; Y = 481 }
 	'Update:ReleaseNotes'  = @{ Tab = $null; X = 120; Y = 355 } # opens the release page in the browser
 
 	# History tab (copy icons move with the list, only the first one is fixed)
@@ -33,7 +33,7 @@ $script:Targets = [ordered]@{
 	'Processing:GPU'       = @{ Tab = 'Dictation'; X = 196; Y = 192 }
 	'Processing:Auto'      = @{ Tab = 'Dictation'; X = 300; Y = 192 }
 	'CheckForUpdates'      = @{ Tab = 'Dictation'; X = 277; Y = 250 }
-	'Notice:Close'         = @{ Tab = 'Dictation'; X = 336; Y = 614 } # the ✕ of the model notice (shown when the selected model is missing)
+	'Notice:Close'         = @{ Tab = 'Dictation'; X = 348; Y = 614 } # the ✕ of the model notice (shown when the selected model is missing)
 
 	# Settings tab (content coordinates)
 	'Shortcut'             = @{ Tab = 'Settings'; X = 277; Y = 147 } # starts or cancels the key capture

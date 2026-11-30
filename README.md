@@ -118,13 +118,13 @@ The main interface consists of three tabs to keep it compact. Click the bubble o
 
 ### History
 
-Recent dictations, newest first. The icon in front of each entry copies its text to the clipboard. The grey line above the text shows when it was dictated, on which device (CPU or GPU) it was processed, and the processing time per audio chunk. The list scrolls with the mouse wheel. The trash bin clears the whole history.
+Recent dictations, newest first. The icon in front of each entry copies its text to the clipboard. The grey line above the text shows when it was dictated, on which device (CPU or GPU) it was processed, and the processing time per audio chunk. The list scrolls with the mouse wheel or the scrollbar. The trash bin clears the whole history.
 
 
 
 ### Dictation
 
-Everything about a dictation: where the model runs, which model, its options, where the text goes and how a dictation ends. The tab scrolls with the mouse wheel.
+Everything about a dictation: where the model runs, which model, its options, where the text goes and how a dictation ends. The tab scrolls with the mouse wheel or the scrollbar.
 
 
 

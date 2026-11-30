@@ -133,7 +133,7 @@ pub(crate) fn option_row_rect(top: i32) -> RectI {
     RectI {
         left: 32,
         top,
-        right: WINDOW_WIDTH - 36,
+        right: WINDOW_INNER_RIGHT + 4,
         bottom: top + 44,
     }
 }
@@ -243,7 +243,7 @@ fn model_row_top(choice: ModelChoice) -> i32 {
 }
 
 /// The clickable row of `choice` in the model list. The selected one is highlighted.
-/// It ends before the scrollbar, which sits 4 px right of the content.
+/// It ends before the scrollbar, which sits 12 px right of the content.
 pub(crate) fn model_rect(choice: ModelChoice) -> RectI {
     let top = model_row_top(choice);
     RectI {
@@ -594,10 +594,19 @@ pub(crate) fn draw_dictation_shapes(
         draw_toggle(card, cw, view_h, option_row_rect(layout.enter_stops_row).shifted(dy), settings.enter_stops_recording);
         draw_button_bg(card, cw, view_h, auto_stop_rect(&layout).shifted(dy), false);
     }
-    // scrollbar inside the card's padding, on the same line as the other tabs'
-    let content_h = layout.content_bottom - DICTATION_VIEW_TOP;
-    let track_x = WINDOW_INNER_RIGHT + 4;
-    draw_scrollbar(buf, cw, ch, track_x, DICTATION_VIEW_TOP + 12, view_h - 24, content_h - 24, scroll);
+    draw_scrollbar(buf, cw, ch, &dictation_scrollbar(settings, scroll));
+}
+
+/// The scrollbar of the Dictation tab, inset by 12 px at both ends of the card.
+pub(crate) fn dictation_scrollbar(settings: &AppSettings, scroll: i32) -> Scrollbar {
+    let view_h = DICTATION_VIEW_BOTTOM - DICTATION_VIEW_TOP;
+    Scrollbar {
+        track_top: DICTATION_VIEW_TOP + 12,
+        track_h: view_h - 24,
+        view_h,
+        content_h: dictation_layout(settings).content_bottom - DICTATION_VIEW_TOP,
+        scroll,
+    }
 }
 
 /// Pass 2 of the Dictation tab: headings, model names and states, option and button

@@ -358,10 +358,19 @@ pub(crate) fn draw_settings_tab_shapes(
         // Check now: the accent while the check runs, like the shortcut button while capturing.
         draw_button_bg(card, cw, view_h, check_now_rect().shifted(dy), update.state.activity == UpdateActivity::Checking);
     }
-    // scrollbar inside the card's padding, on the same line as the History tab's
-    let content_h = SETTINGS_CONTENT_BOTTOM - SETTINGS_VIEW_TOP;
-    let track_x = WINDOW_INNER_RIGHT + 4;
-    draw_scrollbar(buf, cw, ch, track_x, SETTINGS_VIEW_TOP + 12, view_h - 24, content_h - 24, view.scroll);
+    draw_scrollbar(buf, cw, ch, &settings_scrollbar(view.scroll));
+}
+
+/// The scrollbar of the Settings tab, inset by 12 px at both ends of the card.
+pub(crate) fn settings_scrollbar(scroll: i32) -> Scrollbar {
+    let view_h = SETTINGS_VIEW_BOTTOM - SETTINGS_VIEW_TOP;
+    Scrollbar {
+        track_top: SETTINGS_VIEW_TOP + 12,
+        track_h: view_h - 24,
+        view_h,
+        content_h: SETTINGS_CONTENT_BOTTOM - SETTINGS_VIEW_TOP,
+        scroll,
+    }
 }
 
 /// Pass 2 of the Settings tab: shortcut row, microphone section, toggle texts

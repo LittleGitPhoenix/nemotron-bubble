@@ -7,7 +7,7 @@ use crate::*;
 pub(crate) const HISTORY_TITLE_TOP: i32 = WINDOW_CARD_TOP + 14;
 pub(crate) const HISTORY_LIST_TOP: i32 = WINDOW_CARD_TOP + 52;
 pub(crate) const HISTORY_LIST_BOTTOM: i32 = WINDOW_HEIGHT - WINDOW_FOOTER_H - 12;
-// Text column (the scrollbar sits in the 12 px to the right of it).
+// Text column (the scrollbar sits 20 px right of it).
 pub(crate) const HISTORY_TEXT_LEFT: i32 = WINDOW_INNER_LEFT;
 pub(crate) const HISTORY_TEXT_RIGHT: i32 = WINDOW_INNER_RIGHT - 8;
 pub(crate) const HISTORY_HEADER_H: i32 = 16;
@@ -121,13 +121,20 @@ pub(crate) unsafe fn measure_history_list(dc: HDC, history: &HistoryView) -> His
 
 /// Pass 1 of the History tab: the trash button and the scrollbar.
 pub(crate) fn draw_history_shapes(buf: &mut [u32], cw: i32, ch: i32, list: &HistoryList) {
-    let view_h = HISTORY_LIST_BOTTOM - HISTORY_LIST_TOP;
-    let content_h = list.layout.content_h;
-    let scroll = list.layout.scroll;
     draw_button_bg(buf, cw, ch, clear_history_rect(), false);
-    // thin scrollbar, only when the list is longer than the view
-    let track_x = WINDOW_INNER_RIGHT + 4;
-    draw_scrollbar(buf, cw, ch, track_x, HISTORY_LIST_TOP, view_h, content_h, scroll);
+    draw_scrollbar(buf, cw, ch, &history_scrollbar(list.layout.content_h, list.layout.scroll));
+}
+
+/// The scrollbar of the History tab. It spans the whole list.
+pub(crate) fn history_scrollbar(content_h: i32, scroll: i32) -> Scrollbar {
+    let view_h = HISTORY_LIST_BOTTOM - HISTORY_LIST_TOP;
+    Scrollbar {
+        track_top: HISTORY_LIST_TOP,
+        track_h: view_h,
+        view_h,
+        content_h,
+        scroll,
+    }
 }
 
 /// Pass 2 of the History tab: title, trash glyph and the entries. Records the
