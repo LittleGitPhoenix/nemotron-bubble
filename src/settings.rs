@@ -50,6 +50,11 @@ pub(crate) struct AppSettings {
     /// The app version the user chose to skip, e.g. "1.2.0". Only a newer version
     /// is offered again. Empty: nothing skipped.
     pub(crate) skipped_update: String,
+    /// Developer setting, off by default and switched on only by editing settings.json,
+    /// for comparing speech models: save the audio of
+    /// each dictation as a WAV file with its transcript in `recordings\` next to the
+    /// exe. The files never leave the PC.
+    pub(crate) record_audio: bool,
 }
 
 /// Preset positions of the floating bubble, in the primary monitor's work area
@@ -418,6 +423,7 @@ impl Default for AppSettings {
             // Off by default: the app goes online only when the user asks for it.
             check_updates_automatically: false,
             skipped_update: String::new(),
+            record_audio: false,
         }
     }
 }
@@ -650,6 +656,11 @@ pub(crate) fn config_dir() -> PathBuf {
 /// Diagnostic log and crash log: `<exe dir>\log`.
 pub(crate) fn log_dir() -> PathBuf {
     app_root_dir().join("log")
+}
+
+/// Saved dictation audio of the developer setting `record_audio`: `<exe dir>\recordings`.
+pub(crate) fn recordings_dir() -> PathBuf {
+    app_root_dir().join("recordings")
 }
 
 #[cfg(test)]

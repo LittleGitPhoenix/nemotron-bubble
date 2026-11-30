@@ -250,6 +250,7 @@ config\    settings.json, history.json, sounds\
 log\       nemotron-bubble.log, crash.log
 models\    nemotron\, nemotron_multi\
 update\    only while an update is downloaded or installed
+recordings\  only with the developer setting record_audio, off by default (see README_Technical.md)
 ```
 
 The folder must be writable, so don't put it under `C:\Program Files`. The only thing outside it is the *Start with Windows* entry in the registry, which is off by default and removed again when you turn the setting off.

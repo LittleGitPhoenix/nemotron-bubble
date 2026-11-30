@@ -121,6 +121,9 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
     let mut on_gpu = false;
     let mut active = false;
     let mut dictation = Dictation::new();
+    // The 16 kHz audio of the running dictation, collected only with the developer setting
+    // `record_audio` and saved on stop.
+    let mut recorded_audio: Option<Vec<f32>> = None;
     // Set after a failed background preload so that unrelated settings toggles
     // (each of which re-sends Preload) don't pop the same error dialog again.
     // Cleared by a model switch (Unload); an explicit Start always retries.
@@ -224,6 +227,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 if let Some(model) = model.as_mut() {
                     dictation.start(model);
                     active = true;
+                    recorded_audio = settings_snapshot(&app).record_audio.then(Vec::new);
                     update_ui(&app, |ui| {
                         ui.recording = true;
                         ui.status = "Listening...".to_string();
@@ -239,6 +243,9 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 let Some(model) = model.as_mut() else {
                     continue;
                 };
+                if let Some(recorded) = recorded_audio.as_mut() {
+                    recorded.extend_from_slice(&samples);
+                }
 
                 let result = dictation.push_audio(model, &samples, |text| {
                     let settings = settings_snapshot(&app);
@@ -309,6 +316,9 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                         }
 
                         let final_text = finished.transcript;
+                        if let Some(recorded) = recorded_audio.take() {
+                            save_dictation_audio(&recorded, &final_text);
+                        }
                         let has_final = !final_text.trim().is_empty();
                         let settings = settings_snapshot(&app);
                         let mut final_status = if !has_final {

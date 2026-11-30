@@ -178,6 +178,12 @@ ___
 
 `config\settings.json` can be edited by hand. It is read with or without a UTF-8 byte order mark (and as UTF-16 with one), so the encoding your editor saves with does not matter.
 
+A few developer settings help with testing and are meant for developers only. They are off by default and have no control in the app, so they can only be switched on by editing this file:
+
+| Key | Purpose | Default |
+| --- | --- | --- |
+| `record_audio` | Saves the audio of every dictation, as the speech model received it (16 kHz, mono, 16-bit), to `recordings\<date>_<time>.wav` next to the exe, with the transcript as `.txt` beside it. Correcting the `.txt` turns the pair into a reference for comparing speech models. The files stay on the PC. Nothing deletes them, so remove them yourself when they are no longer needed. Read at the start of each dictation. | `false` |
+
 ### Start with Windows
 
 The *Start with Windows* setting is the only thing the app writes outside its folder. It is the registry entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NemotronBubble`, which is off by default. The app removes it again when you turn that setting off, but only if it points to this copy of the exe, so trying out a second copy never unregisters the first one.

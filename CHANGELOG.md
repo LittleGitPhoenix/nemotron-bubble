@@ -16,6 +16,7 @@ ___
 - Color themes. The new setting *Theme* on the *Settings* tab offers *Classic*, the look so far, and *Monokai*. Changes to the theme are applied right away without a restart. It is saved as `theme` in `settings.json` (`classic` or `monokai`).
 - While recording, the floating bubble has a border in the recording color of the theme.
 - The new setting *Bubble display* on the *Settings* tab chooses what the floating bubble shows. *Waveform* is the bubble as before. *Ticker* makes the bubble wider (280 px instead of 120 px) and shows the recognized words while dictating, scrolling from right to left over the waveform, which is dimmed while text is shown. The words stay for two seconds after the dictation and then fade out. It is saved as `bubble_display` in `settings.json` (`waveform` or `ticker`).
+- The developer setting `record_audio` (off by default, switched on only by editing `settings.json`) saves the audio of every dictation as a WAV file with its transcript in `recordings\` next to the exe, for comparing speech models on real recordings. The files stay on the PC.
 
 ___
 
