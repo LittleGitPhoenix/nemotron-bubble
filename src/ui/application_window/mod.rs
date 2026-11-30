@@ -1,23 +1,23 @@
 //! The application window: frame (header, tab bar, card, version), placement and the
 //! dispatch of painting and clicks to the active tab.
 
+mod dictation_tab;
 mod history_tab;
 mod model_notice;
-mod model_tab;
 mod settings_tab;
 mod update_panel;
 mod widgets;
 
+pub(crate) use dictation_tab::*;
 pub(crate) use history_tab::*;
 pub(crate) use model_notice::*;
-pub(crate) use model_tab::*;
 pub(crate) use settings_tab::*;
 pub(crate) use update_panel::*;
 pub(crate) use widgets::*;
 
 use crate::*;
 
-// Application window: header, a tab bar (History | Model | Settings) and one card
+// Application window: header, a tab bar (History | Dictation | Settings) and one card
 // that shows the active tab. The width fits one column of settings rows.
 pub(crate) const WINDOW_WIDTH: i32 = 392;
 pub(crate) const WINDOW_HEIGHT: i32 = 822;
@@ -33,17 +33,17 @@ pub(crate) const WINDOW_INNER_LEFT: i32 = 40;
 pub(crate) const WINDOW_INNER_RIGHT: i32 = WINDOW_WIDTH - 40;
 pub(crate) const TAB_BAR_TOP: i32 = 78;
 pub(crate) const TAB_BAR_BOTTOM: i32 = 108;
-pub(crate) const TAB_LABELS: [&str; 3] = ["History", "Model", "Settings"];
+pub(crate) const TAB_LABELS: [&str; 3] = ["History", "Dictation", "Settings"];
 pub(crate) const TAB_HISTORY: usize = 0;
+// The Dictation tab. It was the Model tab before it also held the output and recording settings.
 pub(crate) const TAB_MODEL: usize = 1;
 pub(crate) const TAB_SETTINGS: usize = 2;
 // Windows icon-font glyphs (Segoe MDL2 Assets / Segoe Fluent Icons).
 pub(crate) const GLYPH_CLOSE: &str = "\u{E8BB}";
 pub(crate) const SETTINGS_TOGGLE_STARTUP: usize = 2001;
 pub(crate) const SETTINGS_TOGGLE_PRELOAD: usize = 2002;
-pub(crate) const SETTINGS_TOGGLE_LIVE_TYPE: usize = 2003;
-pub(crate) const SETTINGS_TOGGLE_FINAL_CLIPBOARD: usize = 2004;
-pub(crate) const SETTINGS_TOGGLE_FINAL_PASTE: usize = 2005;
+pub(crate) const SETTINGS_TOGGLE_REFINE: usize = 2003;
+pub(crate) const SETTINGS_TOGGLE_ALSO_COPY: usize = 2004;
 pub(crate) const SETTINGS_TOGGLE_SOUNDS: usize = 2006;
 pub(crate) const SETTINGS_TOGGLE_WAVEFORM: usize = 2007;
 pub(crate) const SETTINGS_TOGGLE_BUBBLE_CLICK_WINDOW: usize = 2008;
@@ -88,27 +88,21 @@ pub(crate) fn setting_rows(settings: &AppSettings) -> Vec<SettingRow> {
         },
         SettingRow {
             id: SETTINGS_TOGGLE_PRELOAD,
-            title: "Preload Nemotron",
+            title: "Preload the model",
             detail: "Use RAM so the first dictation starts faster.",
             enabled: settings.preload_model,
         },
         SettingRow {
-            id: SETTINGS_TOGGLE_LIVE_TYPE,
-            title: "Type live into cursor",
-            detail: "As you speak. Text fields only.",
-            enabled: settings.live_type_into_cursor,
+            id: SETTINGS_TOGGLE_REFINE,
+            title: "Refine on stop",
+            detail: "Transcribe again on stop. More accurate.",
+            enabled: settings.refine_on_stop,
         },
         SettingRow {
-            id: SETTINGS_TOGGLE_FINAL_CLIPBOARD,
-            title: "Copy final to clipboard",
-            detail: "Copy the full transcript once on stop.",
-            enabled: settings.copy_final_to_clipboard,
-        },
-        SettingRow {
-            id: SETTINGS_TOGGLE_FINAL_PASTE,
-            title: "Paste final on stop",
-            detail: "Off by default to avoid duplicates.",
-            enabled: settings.paste_final_on_stop,
+            id: SETTINGS_TOGGLE_ALSO_COPY,
+            title: "Also copy to clipboard",
+            detail: "Copy the whole text once when you stop.",
+            enabled: settings.also_copy_to_clipboard,
         },
         SettingRow {
             id: SETTINGS_TOGGLE_SOUNDS,
@@ -183,6 +177,7 @@ pub(crate) unsafe fn paint_application_window(hwnd: HWND) {
             scroll: settings_tab_scroll(app),
             microphone_in_use: open_microphone_name(),
         };
+        let dictation_scroll = dictation_tab_scroll(app);
         let downloads = downloads_snapshot(app);
         let update = update_view(app);
         let layout = render_application_window(
@@ -192,6 +187,7 @@ pub(crate) unsafe fn paint_application_window(hwnd: HWND) {
             &model_status,
             &view,
             &settings_view,
+            dictation_scroll,
             &downloads,
             model_notice,
             &update,
@@ -347,25 +343,15 @@ pub(crate) fn settings_tab_rect(tab: usize) -> RectI {
     }
 }
 
-/// The row of a toggle setting: Preload sits on the Model tab, all others on
-/// the Settings tab below the shortcut row.
+/// The row of a switch on the Settings tab: the switches below the microphone, and
+/// the automatic update check. The Dictation tab places its own, see `dictation_layout`.
 pub(crate) fn toggle_rect(id: usize) -> RectI {
-    let top = if id == SETTINGS_TOGGLE_PRELOAD {
-        PRELOAD_ROW_TOP
-    } else if id == SETTINGS_TOGGLE_AUTO_UPDATE {
+    let top = if id == SETTINGS_TOGGLE_AUTO_UPDATE {
         AUTO_UPDATE_ROW_TOP
     } else {
-        let index = SETTINGS_TAB_TOGGLES.iter().position(|t| *t == id).unwrap_or(0);
-        // The auto-stop row takes one place in the list of switches.
-        let row = if index >= AUTO_STOP_ROW_INDEX { index + 1 } else { index };
-        settings_row_top(row)
+        settings_row_top(SETTINGS_TAB_TOGGLES.iter().position(|t| *t == id).unwrap_or(0))
     };
-    RectI {
-        left: 32,
-        top,
-        right: WINDOW_WIDTH - 36,
-        bottom: top + 44,
-    }
+    option_row_rect(top)
 }
 
 /// Switch the application window to `tab`.
@@ -426,7 +412,7 @@ pub(crate) fn handle_application_window_click(x: i32, y: i32) {
         TAB_HISTORY => handle_history_tab_click(app, x, y),
         TAB_MODEL => {
             if !handle_model_notice_click(app, x, y) {
-                handle_model_tab_click(app, x, y);
+                handle_dictation_tab_click(app, x, y);
             }
         }
         _ => handle_settings_tab_click(app, x, y),
@@ -452,6 +438,7 @@ pub(crate) unsafe fn render_application_window(
     model_status: &str,
     history: &HistoryView,
     settings_view: &SettingsTabView,
+    dictation_scroll: i32,
     downloads: &[ModelDownloadState],
     model_notice: Option<ModelNotice>,
     update: &UpdateView,
@@ -500,7 +487,7 @@ pub(crate) unsafe fn render_application_window(
 
         match tab {
             TAB_HISTORY => draw_history_shapes(buf, cw, ch, &list),
-            TAB_MODEL => draw_model_shapes(buf, cw, ch, settings, downloads),
+            TAB_MODEL => draw_dictation_shapes(buf, cw, ch, settings, downloads, dictation_scroll),
             _ => draw_settings_tab_shapes(buf, cw, ch, settings, &rows, settings_view, update, capturing),
         }
 
@@ -558,7 +545,7 @@ pub(crate) unsafe fn render_application_window(
 
     match tab {
         TAB_HISTORY => draw_history_text(dc, history, &mut list),
-        TAB_MODEL => draw_model_text(dc, settings, model_status, &rows, downloads),
+        TAB_MODEL => draw_dictation_text(dc, settings, model_status, &rows, downloads, dictation_scroll),
         _ => draw_settings_tab_text(dc, settings, &rows, settings_view, update, capturing),
     }
     // The model notice goes on top of the finished Model tab, so its scrim dims

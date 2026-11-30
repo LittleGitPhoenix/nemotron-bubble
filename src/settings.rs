@@ -7,9 +7,15 @@ use crate::*;
 pub(crate) struct AppSettings {
     pub(crate) start_with_windows: bool,
     pub(crate) preload_model: bool,
-    pub(crate) live_type_into_cursor: bool,
-    pub(crate) copy_final_to_clipboard: bool,
-    pub(crate) paste_final_on_stop: bool,
+    /// Where the text goes: typed live, pasted on stop or copied on stop. Replaces the
+    /// switches "live_type_into_cursor", "copy_final_to_clipboard" and
+    /// "paste_final_on_stop" of 1.1.0, see `migrate_output`.
+    pub(crate) output: OutputMode,
+    /// With `output` Live: also copy the whole text to the clipboard on stop.
+    pub(crate) also_copy_to_clipboard: bool,
+    /// Unified models: transcribe the whole dictation again on stop and use that
+    /// text. Rules out live typing, see `effective_output`.
+    pub(crate) refine_on_stop: bool,
     pub(crate) sounds_enabled: bool,
     pub(crate) waveform_enabled: bool,
     /// Called "bubble_click_opens_settings" before 1.0.0, still read under that name.
@@ -30,8 +36,10 @@ pub(crate) struct AppSettings {
     pub(crate) model: ModelChoice,
     /// Model folder used by the Predefined choice (after NEMOTRON_MODEL_DIR).
     pub(crate) model_dir: String,
-    /// Spoken language for the multilingual model: a code from LANGUAGES, or
-    /// "auto" to let the model detect it. Ignored by the English-only model.
+    /// Spoken language for the multilingual models: a code from LANGUAGES, or
+    /// "auto" to let the model detect it. Kept for the app, not per model: a model
+    /// that does not know it uses "auto" (see `model_language`). Ignored by the
+    /// English models.
     pub(crate) language: String,
     /// Where the model runs: GPU (DirectML), CPU, or Auto (GPU, else CPU).
     pub(crate) compute: ComputeChoice,
@@ -51,9 +59,8 @@ pub(crate) struct AppSettings {
     /// is offered again. Empty: nothing skipped.
     pub(crate) skipped_update: String,
     /// Developer setting, off by default and switched on only by editing settings.json,
-    /// for comparing speech models: save the audio of
-    /// each dictation as a WAV file with its transcript in `recordings\` next to the
-    /// exe. The files never leave the PC.
+    /// for comparing speech models: save the audio of each dictation as a WAV file with
+    /// its transcript in `recordings\` next to the exe. The files never leave the PC.
     pub(crate) record_audio: bool,
 }
 
@@ -265,34 +272,73 @@ impl From<ComputeChoice> for String {
     }
 }
 
-/// Languages offered for the multilingual model: "auto" plus NVIDIA's
-/// transcription-ready languages. The codes are parakeet-rs prompt keys
-/// (Japanese and Vietnamese only exist with their region suffix).
-pub(crate) const LANGUAGES: &[(&str, &str)] = &[
-    ("auto", "Auto-detect"),
-    ("ar", "Arabic"),
-    ("nl", "Dutch"),
-    ("en", "English"),
-    ("fr", "French"),
-    ("de", "German"),
-    ("hi", "Hindi"),
-    ("it", "Italian"),
-    ("ja-JP", "Japanese"),
-    ("ko", "Korean"),
-    ("pt", "Portuguese"),
-    ("ru", "Russian"),
-    ("es", "Spanish"),
-    ("tr", "Turkish"),
-    ("uk", "Ukrainian"),
-    ("vi-VN", "Vietnamese"),
+/// A spoken language and the model families that offer it.
+pub(crate) struct Language {
+    /// The parakeet-rs prompt key (Japanese and Vietnamese only exist with their
+    /// region suffix for Nemotron).
+    pub(crate) code: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) nemotron: bool,
+    pub(crate) unified: bool,
+}
+
+const fn language(code: &'static str, label: &'static str, nemotron: bool, unified: bool) -> Language {
+    Language { code, label, nemotron, unified }
+}
+
+/// The languages of the multilingual models, "auto" first, then by name. Nemotron
+/// Multilingual offers NVIDIA's transcription-ready languages (15 of its 40), Unified
+/// Multilingual its 25 European languages. Menu ids are indexes into this table.
+pub(crate) const LANGUAGES: &[Language] = &[
+    language("auto", "Auto-detect", true, true),
+    language("ar", "Arabic", true, false),
+    language("bg", "Bulgarian", false, true),
+    language("hr", "Croatian", false, true),
+    language("cs", "Czech", false, true),
+    language("da", "Danish", false, true),
+    language("nl", "Dutch", true, true),
+    language("en", "English", true, true),
+    language("et", "Estonian", false, true),
+    language("fi", "Finnish", false, true),
+    language("fr", "French", true, true),
+    language("de", "German", true, true),
+    language("el", "Greek", false, true),
+    language("hi", "Hindi", true, false),
+    language("hu", "Hungarian", false, true),
+    language("it", "Italian", true, true),
+    language("ja-JP", "Japanese", true, false),
+    language("ko", "Korean", true, false),
+    language("lv", "Latvian", false, true),
+    language("lt", "Lithuanian", false, true),
+    language("mt", "Maltese", false, true),
+    language("pl", "Polish", false, true),
+    language("pt", "Portuguese", true, true),
+    language("ro", "Romanian", false, true),
+    language("ru", "Russian", true, true),
+    language("sk", "Slovak", false, true),
+    language("sl", "Slovenian", false, true),
+    language("es", "Spanish", true, true),
+    language("sv", "Swedish", false, true),
+    language("tr", "Turkish", true, false),
+    language("uk", "Ukrainian", true, true),
+    language("vi-VN", "Vietnamese", true, false),
 ];
+
+impl Language {
+    pub(crate) fn offered_by(&self, family: ModelFamily) -> bool {
+        match family {
+            ModelFamily::Nemotron => self.nemotron,
+            ModelFamily::Unified => self.unified,
+        }
+    }
+}
 
 /// The canonical code for a saved language value; unknown values become "auto".
 pub(crate) fn normalize_language(code: &str) -> &'static str {
     LANGUAGES
         .iter()
-        .find(|(known, _)| known.eq_ignore_ascii_case(code.trim()))
-        .map(|(known, _)| *known)
+        .find(|language| language.code.eq_ignore_ascii_case(code.trim()))
+        .map(|language| language.code)
         .unwrap_or("auto")
 }
 
@@ -300,9 +346,19 @@ pub(crate) fn language_label(code: &str) -> &'static str {
     let code = normalize_language(code);
     LANGUAGES
         .iter()
-        .find(|(known, _)| *known == code)
-        .map(|(_, label)| *label)
+        .find(|language| language.code == code)
+        .map(|language| language.label)
         .unwrap_or("Auto-detect")
+}
+
+/// The language a model of `family` uses for the saved `language`: the language
+/// itself when the model offers it, otherwise "auto".
+pub(crate) fn model_language(family: ModelFamily, language: &str) -> &'static str {
+    let code = normalize_language(language);
+    LANGUAGES
+        .iter()
+        .find(|known| known.code == code && known.offered_by(family))
+        .map_or("auto", |known| known.code)
 }
 
 /// The durations offered for *Auto-stop on silence*, in seconds and menu order. 0 is Off.
@@ -318,41 +374,92 @@ pub(crate) fn silence_auto_stop_label(seconds: u64) -> String {
     }
 }
 
+/// The two kinds of speech models the app can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModelFamily {
+    /// Cache-aware streaming: each chunk is processed once. Cheap and quick to show words.
+    Nemotron,
+    /// Buffered streaming with context on both sides of each chunk, and offline
+    /// transcription of a whole recording, which `refine_on_stop` uses.
+    Unified,
+}
+
+impl ModelFamily {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ModelFamily::Nemotron => "Nemotron",
+            ModelFamily::Unified => "Unified",
+        }
+    }
+}
+
+/// What a speech model is: its family and whether it takes a language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModelTraits {
+    pub(crate) family: ModelFamily,
+    pub(crate) multilingual: bool,
+}
+
+impl ModelTraits {
+    /// E.g. "Nemotron English" or "Unified Multilingual".
+    pub(crate) fn label(self) -> String {
+        let scope = if self.multilingual { "Multilingual" } else { "English" };
+        format!("{} {scope}", self.family.label())
+    }
+
+    /// Only Unified models can transcribe the whole dictation again on stop.
+    pub(crate) fn can_refine(self) -> bool {
+        self.family == ModelFamily::Unified
+    }
+}
+
 /// Speech model selection. Stored as a plain string in settings.json.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub(crate) enum ModelChoice {
-    /// The folder from NEMOTRON_MODEL_DIR, else `model_dir` in settings.json.
+    /// The folder from NEMOTRON_MODEL_DIR, else `model_dir` in settings.json. It may
+    /// hold any of the four models, see `predefined_model_traits`.
     Predefined,
-    /// `models\nemotron`.
+    /// Nemotron English, `models\nemotron`.
     #[default]
     English,
-    /// `models\nemotron_multi`; the model detects the spoken language itself.
+    /// Nemotron Multilingual, `models\nemotron_multi`.
     Multilingual,
+    /// Unified English, `models\unified`.
+    UnifiedEnglish,
+    /// Unified Multilingual, `models\unified_multi`.
+    UnifiedMultilingual,
 }
 
 impl ModelChoice {
-    /// Display order in the settings switch and the tray submenu.
-    pub(crate) const ALL: [ModelChoice; 3] = [
+    /// Display order in the model list and the tray submenu.
+    pub(crate) const ALL: [ModelChoice; 5] = [
         ModelChoice::English,
         ModelChoice::Multilingual,
+        ModelChoice::UnifiedEnglish,
+        ModelChoice::UnifiedMultilingual,
         ModelChoice::Predefined,
     ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            ModelChoice::Predefined => "Predefined",
-            ModelChoice::English => "English",
-            ModelChoice::Multilingual => "Multilingual",
+            ModelChoice::Predefined => "Predefined folder",
+            ModelChoice::English => "Nemotron English",
+            ModelChoice::Multilingual => "Nemotron Multilingual",
+            ModelChoice::UnifiedEnglish => "Unified English",
+            ModelChoice::UnifiedMultilingual => "Unified Multilingual",
         }
     }
 
-    /// The settings.json spelling.
+    /// The settings.json spelling. "english" and "multilingual" are the Nemotron
+    /// models, as before the Unified models existed.
     pub(crate) fn key(self) -> &'static str {
         match self {
             ModelChoice::Predefined => "predefined",
             ModelChoice::English => "english",
             ModelChoice::Multilingual => "multilingual",
+            ModelChoice::UnifiedEnglish => "unified-english",
+            ModelChoice::UnifiedMultilingual => "unified-multilingual",
         }
     }
 
@@ -369,7 +476,114 @@ impl ModelChoice {
             ModelChoice::Predefined => None,
             ModelChoice::English => Some("nemotron"),
             ModelChoice::Multilingual => Some("nemotron_multi"),
+            ModelChoice::UnifiedEnglish => Some("unified"),
+            ModelChoice::UnifiedMultilingual => Some("unified_multi"),
         }
+    }
+
+    /// What the standard choices are. None for Predefined, whose folder decides.
+    pub(crate) fn traits(self) -> Option<ModelTraits> {
+        let traits = |family, multilingual| Some(ModelTraits { family, multilingual });
+        match self {
+            ModelChoice::Predefined => None,
+            ModelChoice::English => traits(ModelFamily::Nemotron, false),
+            ModelChoice::Multilingual => traits(ModelFamily::Nemotron, true),
+            ModelChoice::UnifiedEnglish => traits(ModelFamily::Unified, false),
+            ModelChoice::UnifiedMultilingual => traits(ModelFamily::Unified, true),
+        }
+    }
+
+    /// The model's name at NVIDIA (on Hugging Face), shown below the app's name. None
+    /// for Predefined, whose folder may hold any of them.
+    pub(crate) fn upstream_name(self) -> Option<&'static str> {
+        match self {
+            ModelChoice::Predefined => None,
+            ModelChoice::English => Some("nemotron-speech-streaming-en-0.6b"),
+            ModelChoice::Multilingual => Some("nemotron-3.5-asr-streaming-0.6b"),
+            ModelChoice::UnifiedEnglish => Some("parakeet-unified-en-0.6b"),
+            ModelChoice::UnifiedMultilingual => Some("nemotron-labs-unified-asr-0.6b"),
+        }
+    }
+
+    /// What the model list shows below the name: how the model works and its languages.
+    pub(crate) fn capabilities(self) -> &'static str {
+        match self {
+            ModelChoice::Predefined => "NEMOTRON_MODEL_DIR or model_dir",
+            ModelChoice::English => "Live · English",
+            ModelChoice::Multilingual => "Live · 40 languages",
+            ModelChoice::UnifiedEnglish => "Live + refine · English",
+            ModelChoice::UnifiedMultilingual => "Live + refine · 25 languages",
+        }
+    }
+}
+
+/// Where the dictated text goes. Stored as e.g. "paste" in settings.json.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub(crate) enum OutputMode {
+    /// Typed at the cursor while speaking.
+    #[default]
+    Live,
+    /// Pasted once when the dictation stops.
+    Paste,
+    /// Copied to the clipboard when the dictation stops. Nothing is typed.
+    Clipboard,
+}
+
+impl OutputMode {
+    /// Order of the segmented control.
+    pub(crate) const ALL: [OutputMode; 3] = [OutputMode::Live, OutputMode::Paste, OutputMode::Clipboard];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            OutputMode::Live => "Type live",
+            OutputMode::Paste => "Paste on stop",
+            OutputMode::Clipboard => "Clipboard",
+        }
+    }
+
+    /// The settings.json spelling.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            OutputMode::Live => "live",
+            OutputMode::Paste => "paste",
+            OutputMode::Clipboard => "clipboard",
+        }
+    }
+
+    /// The line below the Output heading.
+    pub(crate) fn detail(self) -> &'static str {
+        match self {
+            OutputMode::Live => "Types the words at the cursor while you speak.",
+            OutputMode::Paste => "Pastes the whole text once when you stop.",
+            OutputMode::Clipboard => "Copies the whole text when you stop.",
+        }
+    }
+}
+
+impl From<String> for OutputMode {
+    fn from(value: String) -> Self {
+        OutputMode::ALL
+            .into_iter()
+            .find(|mode| mode.key().eq_ignore_ascii_case(value.trim()))
+            .unwrap_or_default()
+    }
+}
+
+impl From<OutputMode> for String {
+    fn from(value: OutputMode) -> Self {
+        value.key().to_string()
+    }
+}
+
+/// The output that is used: the chosen one, except that refining replaces live
+/// typing by pasting, because typed text cannot be replaced by the refined text.
+/// `refining` is whether the model in use refines on stop.
+pub(crate) fn effective_output(settings: &AppSettings, refining: bool) -> OutputMode {
+    if refining && settings.output == OutputMode::Live {
+        OutputMode::Paste
+    } else {
+        settings.output
     }
 }
 
@@ -395,12 +609,12 @@ impl Default for AppSettings {
             start_with_windows: false,
             preload_model: true,
             // The words are typed at the cursor while speaking. The clipboard stays
-            // untouched by default. Copying or pasting the transcript on stop is the
-            // fallback for apps where keystroke injection misbehaves. Pasting on top of
-            // live typing would duplicate the text.
-            live_type_into_cursor: true,
-            copy_final_to_clipboard: false,
-            paste_final_on_stop: false,
+            // untouched by default. Pasting or copying the transcript on stop is the
+            // fallback for apps where keystroke injection misbehaves.
+            output: OutputMode::Live,
+            also_copy_to_clipboard: false,
+            // The refined text was clearly better in every measurement (see the README).
+            refine_on_stop: true,
             sounds_enabled: true,
             waveform_enabled: true,
             bubble_click_opens_window: true,
@@ -469,14 +683,9 @@ pub(crate) fn toggle_setting(app: &Arc<AppState>, id: usize) {
         match id {
             SETTINGS_TOGGLE_STARTUP => settings.start_with_windows = !settings.start_with_windows,
             SETTINGS_TOGGLE_PRELOAD => settings.preload_model = !settings.preload_model,
-            SETTINGS_TOGGLE_LIVE_TYPE => {
-                settings.live_type_into_cursor = !settings.live_type_into_cursor
-            }
-            SETTINGS_TOGGLE_FINAL_CLIPBOARD => {
-                settings.copy_final_to_clipboard = !settings.copy_final_to_clipboard
-            }
-            SETTINGS_TOGGLE_FINAL_PASTE => {
-                settings.paste_final_on_stop = !settings.paste_final_on_stop
+            SETTINGS_TOGGLE_REFINE => settings.refine_on_stop = !settings.refine_on_stop,
+            SETTINGS_TOGGLE_ALSO_COPY => {
+                settings.also_copy_to_clipboard = !settings.also_copy_to_clipboard
             }
             SETTINGS_TOGGLE_SOUNDS => settings.sounds_enabled = !settings.sounds_enabled,
             SETTINGS_TOGGLE_WAVEFORM => settings.waveform_enabled = !settings.waveform_enabled,
@@ -573,6 +782,45 @@ pub(crate) fn select_theme(app: &Arc<AppState>, choice: ThemeChoice) {
     });
 }
 
+/// Choose where the text goes (the Output control of the Dictation tab).
+pub(crate) fn select_output(app: &Arc<AppState>, output: OutputMode) {
+    let settings = {
+        let mut settings = app
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        settings.output = output;
+        settings.clone()
+    };
+    save_settings(&settings);
+    update_ui(app, |ui| {
+        ui.status = format!("Output: {}.", output.label());
+    });
+}
+
+/// Reads the three switches of 1.1.0 into `output` and `also_copy_to_clipboard`
+/// when the file has no "output" yet. Live typing wins, because it was the
+/// default. A copy next to it stays as *Also copy to clipboard*. Pasting next to
+/// live typing typed the text twice and is dropped. Without live typing, pasting
+/// wins over copying. With all three off, the text went to the history only,
+/// which no output does any more, so it is copied to the clipboard.
+fn migrate_output(saved: &serde_json::Value, settings: &mut AppSettings) {
+    if saved.get("output").is_some() {
+        return;
+    }
+    let switch = |key: &str, default: bool| saved.get(key).and_then(serde_json::Value::as_bool).unwrap_or(default);
+    let live = switch("live_type_into_cursor", true);
+    let copy = switch("copy_final_to_clipboard", false);
+    let paste = switch("paste_final_on_stop", false);
+    (settings.output, settings.also_copy_to_clipboard) = if live {
+        (OutputMode::Live, copy)
+    } else if paste {
+        (OutputMode::Paste, false)
+    } else {
+        (OutputMode::Clipboard, false)
+    };
+}
+
 /// Reads the settings of 1.0.0, which had a switch "silence_auto_stop" instead of
 /// "silence_auto_stop_secs": a switched-off auto-stop stays off.
 fn migrate_silence_auto_stop(saved: &serde_json::Value, settings: &mut AppSettings) {
@@ -602,6 +850,7 @@ pub(crate) fn load_settings() -> AppSettings {
                 settings.model = detect_model_choice(&settings.model_dir);
             }
             migrate_silence_auto_stop(&saved, &mut settings);
+            migrate_output(&saved, &mut settings);
             settings
         }
         Err(err) => {
@@ -691,12 +940,66 @@ mod tests {
 
     #[test]
     fn language_codes_are_unique() {
-        for (index, (code, _)) in LANGUAGES.iter().enumerate() {
+        for (index, language) in LANGUAGES.iter().enumerate() {
             assert!(
-                LANGUAGES[index + 1..].iter().all(|(other, _)| !other.eq_ignore_ascii_case(code)),
-                "{code} is listed twice"
+                LANGUAGES[index + 1..].iter().all(|other| !other.code.eq_ignore_ascii_case(language.code)),
+                "{} is listed twice",
+                language.code
             );
         }
+    }
+
+    #[test]
+    fn each_family_offers_its_languages() {
+        let count = |family| LANGUAGES.iter().filter(|language| language.offered_by(family)).count();
+        // Auto-detect plus 15 for Nemotron and 25 for Unified.
+        assert_eq!(count(ModelFamily::Nemotron), 16);
+        assert_eq!(count(ModelFamily::Unified), 26);
+        assert_eq!(model_language(ModelFamily::Unified, "de"), "de");
+        assert_eq!(model_language(ModelFamily::Unified, "ja-JP"), "auto");
+        assert_eq!(model_language(ModelFamily::Nemotron, "pl"), "auto");
+        assert_eq!(model_language(ModelFamily::Nemotron, "JA-jp"), "ja-JP");
+    }
+
+    #[test]
+    fn model_choices_keep_their_old_keys_and_know_their_traits() {
+        assert_eq!(ModelChoice::parse("english"), Some(ModelChoice::English));
+        assert_eq!(ModelChoice::parse("multilingual"), Some(ModelChoice::Multilingual));
+        assert_eq!(ModelChoice::parse("unified-multilingual"), Some(ModelChoice::UnifiedMultilingual));
+        let unified = ModelChoice::UnifiedEnglish.traits().unwrap();
+        assert!(unified.can_refine() && !unified.multilingual);
+        assert_eq!(unified.label(), "Unified English");
+        assert!(!ModelChoice::Multilingual.traits().unwrap().can_refine());
+        assert_eq!(ModelChoice::Predefined.traits(), None);
+        let folders: Vec<_> = ModelChoice::ALL.iter().filter_map(|choice| choice.folder_name()).collect();
+        assert_eq!(folders, ["nemotron", "nemotron_multi", "unified", "unified_multi"]);
+    }
+
+    #[test]
+    fn refining_turns_live_typing_into_pasting() {
+        let mut settings = AppSettings::default();
+        assert_eq!(effective_output(&settings, false), OutputMode::Live);
+        assert_eq!(effective_output(&settings, true), OutputMode::Paste);
+        settings.output = OutputMode::Clipboard;
+        assert_eq!(effective_output(&settings, true), OutputMode::Clipboard);
+    }
+
+    #[test]
+    fn old_output_switches_are_migrated() {
+        let output = |json: &str| {
+            let settings = load_from_json(json);
+            (settings.output, settings.also_copy_to_clipboard)
+        };
+        assert_eq!(output("{}"), (OutputMode::Live, false));
+        assert_eq!(output(r#"{ "copy_final_to_clipboard": true }"#), (OutputMode::Live, true));
+        assert_eq!(output(r#"{ "paste_final_on_stop": true }"#), (OutputMode::Live, false));
+        assert_eq!(output(r#"{ "live_type_into_cursor": false, "paste_final_on_stop": true, "copy_final_to_clipboard": true }"#), (OutputMode::Paste, false));
+        assert_eq!(output(r#"{ "live_type_into_cursor": false, "copy_final_to_clipboard": true }"#), (OutputMode::Clipboard, false));
+        assert_eq!(output(r#"{ "live_type_into_cursor": false }"#), (OutputMode::Clipboard, false));
+        // A saved output wins over old switches.
+        assert_eq!(output(r#"{ "output": "paste", "live_type_into_cursor": true }"#), (OutputMode::Paste, false));
+        let settings = load_from_json(r#"{ "live_type_into_cursor": false }"#);
+        assert!(to_json(&settings).get("live_type_into_cursor").is_none());
     }
 
     #[test]
@@ -814,7 +1117,9 @@ mod tests {
     /// Settings as `load_settings` reads them from `json`, without the model detection.
     fn load_from_json(json: &str) -> AppSettings {
         let mut settings: AppSettings = serde_json::from_str(json).unwrap();
-        migrate_silence_auto_stop(&serde_json::from_str(json).unwrap(), &mut settings);
+        let saved = serde_json::from_str(json).unwrap();
+        migrate_silence_auto_stop(&saved, &mut settings);
+        migrate_output(&saved, &mut settings);
         settings
     }
 

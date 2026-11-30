@@ -62,6 +62,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
             pill_width,
             waveform: &wave,
             recording: true,
+            refining: false,
             wave_enabled: true,
             mic_missing: false,
             wave_strength: TICKER_WAVE_STRENGTH,
@@ -105,10 +106,10 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         let history = demo_history();
         let cw = WINDOW_WIDTH;
         let ch = WINDOW_HEIGHT;
-        // The Model tab shows the multilingual model with a language chosen, so
-        // the Language control is not greyed out in the README.
+        // The Dictation tab shows Unified Multilingual with a language chosen, so the
+        // README shows the Language and Refine on stop rows.
         let multilingual = AppSettings {
-            model: ModelChoice::Multilingual,
+            model: ModelChoice::UnifiedMultilingual,
             language: "de".to_string(),
             ..AppSettings::default()
         };
@@ -132,7 +133,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
             },
             skipped: false,
         };
-        let model_status = "Loaded: Multilingual (German) · CPU";
+        let model_status = "Loaded, German · CPU";
         let update_status = format!("Nemotron Bubble {next} is available.");
         // The tabs in the README table are split diagonally into Classic (top left) and
         // Monokai (bottom right). The update panel is shown in Classic only.
@@ -142,7 +143,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                 TAB_MODEL,
                 "window-model.png",
                 multilingual.clone(),
-                "Downloading the English model...",
+                "Downloading Nemotron English...",
                 model_status,
                 UpdateView::default(),
                 true,
@@ -166,13 +167,22 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                     scroll: 0,
                     microphone_in_use: Some("Microphone (USB Audio)".to_string()),
                 };
-                // Downloads: English halfway through its download, Multilingual installed and current.
+                // Downloads: Nemotron English halfway through its download, Nemotron
+                // Multilingual not downloaded, both Unified models installed and current.
                 let downloads = [
                     ModelDownloadState {
                         activity: DownloadActivity::Downloading {
                             done: 1_032_000_000,
                             total: 2_517_642_476,
                         },
+                        ..ModelDownloadState::default()
+                    },
+                    ModelDownloadState::default(),
+                    ModelDownloadState {
+                        installed_dir: Some(PathBuf::from("models")),
+                        installed_bytes: 2_597_582_765,
+                        local_date: Some("2026-10-22".to_string()),
+                        up_to_date: Some(true),
                         ..ModelDownloadState::default()
                     },
                     ModelDownloadState {
@@ -191,6 +201,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                         model_status,
                         &view,
                         &settings_view,
+                        0,
                         &downloads,
                         None,
                         &update,
@@ -221,6 +232,7 @@ fn recording_look(wave: &[f32]) -> BubbleLook<'_> {
         pill_width: PILL_W,
         waveform: wave,
         recording: true,
+        refining: false,
         wave_enabled: true,
         mic_missing: false,
         wave_strength: 1.0,

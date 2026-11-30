@@ -6,7 +6,7 @@ ___
 
 ## How it works
 
-Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Electron and no web view. It ships as one exe with ONNX Runtime linked in, plus `DirectML.dll` for GPU processing. Microphone audio is captured with [`cpal`](https://crates.io/crates/cpal), streamed through the [`parakeet-rs`](https://crates.io/crates/parakeet-rs) Nemotron ONNX model, and injected into the focused window as Unicode keystrokes. The floating bubble is a **per-pixel-alpha layered window** drawn by a small software canvas with signed-distance anti-aliasing, so the pill, shadow, and waveform stay crisp and smooth.
+Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Electron and no web view. It ships as one exe with ONNX Runtime linked in, plus `DirectML.dll` for GPU processing. Microphone audio is captured with [`cpal`](https://crates.io/crates/cpal), streamed through a Nemotron or Unified ONNX model with [`parakeet-rs`](https://crates.io/crates/parakeet-rs), and injected into the focused window as Unicode keystrokes. The floating bubble is a **per-pixel-alpha layered window** drawn by a small software canvas with signed-distance anti-aliasing, so the pill, shadow, and waveform stay crisp and smooth.
 
 ### Source layout
 
@@ -15,10 +15,10 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/main.rs` | Startup, `--self-test`, the shared application state |
 | `src/settings.rs` | Persisted options, their choice types, loading and saving, file locations |
 | `src/history.rs` | Recent dictations and the state of the History list |
-| `src/model.rs` | Finding, checking and loading the speech model, GPU probing, languages |
+| `src/model.rs` | Finding, checking and loading the speech models, `SpeechModel` (one type for both families: streaming, finishing, refining), GPU probing, languages |
 | `src/download.rs` | Model downloads from Hugging Face: update check, resume, SHA-256 verification |
 | `src/update.rs` | App updates from GitHub: update check, download, verification, installation and restart |
-| `src/engine.rs` | The speech engine thread and recording control |
+| `src/engine.rs` | The speech engine thread (dictation, refining, delivering the text) and recording control |
 | `src/audio.rs` | Microphone selection, capture and resampling to 16 kHz |
 | `src/output.rs` | Clipboard, Ctrl+V and Unicode keystrokes |
 | `src/hotkey.rs` | The global shortcut |
@@ -31,8 +31,8 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/ui/bubble.rs` | The floating bubble: drawing, animation, placement, dragging |
 | `src/ui/application_window/mod.rs` | The application window frame: header, tab bar, placement, dispatch to the tabs |
 | `src/ui/application_window/history_tab.rs` | The *History* tab |
-| `src/ui/application_window/model_tab.rs` | The *Model* tab |
-| `src/ui/application_window/model_notice.rs` | The note over the *Model* tab when the selected model is not installed |
+| `src/ui/application_window/dictation_tab.rs` | The *Dictation* tab: processing, model list with downloads, model options, output, recording. Its lower rows depend on the selected model (`dictation_layout`). |
+| `src/ui/application_window/model_notice.rs` | The note over the *Dictation* tab when the selected model is not installed |
 | `src/ui/application_window/settings_tab.rs` | The *Settings* tab |
 | `src/ui/application_window/update_panel.rs` | The update panel over the card and the version pill in the footer |
 | `src/ui/application_window/widgets.rs` | Controls shared by the tabs: toggles, buttons, segmented controls, scrollbar |
@@ -72,7 +72,7 @@ The unit tests live next to the code they test, in a `#[cfg(test)] mod tests` bl
 cargo test
 ```
 
-Two model tests feed the recording in `tests/data/audio-test.wav` ("Hello world, what a wonderful day.") through the same downmix, resampling and dictation code the app uses, once with the English and once with the multilingual model, and check the recognized words. They need both models, so they are marked `#[ignore]`. Point `NEMOTRON_TEST_MODELS` at a `models` folder that contains `nemotron` and `nemotron_multi`, for the test run only:
+Four model tests feed the recording in `tests/data/audio-test.wav` ("Hello world, what a wonderful day.") through the same downmix, resampling and dictation code the app uses, once with each model, and check the recognized words. The Unified tests also refine the recording and check the refined text. They need all four models, so they are marked `#[ignore]`. Point `NEMOTRON_TEST_MODELS` at a `models` folder that contains `nemotron`, `nemotron_multi`, `unified` and `unified_multi`, for the test run only:
 
 ```powershell
 $env:NEMOTRON_TEST_MODELS = "$PWD\target\release\models"
@@ -94,17 +94,70 @@ ___
 
 ### Model location
 
-| Choice | Loads |
-| --- | --- |
-| **English** | `models\nemotron` |
-| **Multilingual** | `models\nemotron_multi` |
-| **Predefined** | the folder in `NEMOTRON_MODEL_DIR`, otherwise `"model_dir"` from `config\settings.json` |
+| Choice | `"model"` in settings.json | Loads | Hugging Face folder |
+| --- | --- | --- | --- |
+| **Nemotron English** | `english` | `models\nemotron` | `nemotron-speech-streaming-en-0.6b` |
+| **Nemotron Multilingual** | `multilingual` | `models\nemotron_multi` | `nemotron-3.5-asr-streaming-0.6b-onnx` |
+| **Unified English** | `unified-english` | `models\unified` | `parakeet-unified-en-0.6b` |
+| **Unified Multilingual** | `unified-multilingual` | `models\unified_multi` | `nemotron-labs-unified-asr-0.6b` |
+| **Predefined folder** | `predefined` | the folder in `NEMOTRON_MODEL_DIR`, otherwise `"model_dir"` from `config\settings.json` | - |
 
-A custom model folder can be set for the current session with `$env:NEMOTRON_MODEL_DIR = "C:\path\to\nemotron"`.
+The Hugging Face folders are in the repository [`altunenes/parakeet-rs`](https://huggingface.co/altunenes/parakeet-rs). A custom model folder can be set for the current session with `$env:NEMOTRON_MODEL_DIR = "C:\path\to\model"`. It may hold any of the four models. The app tells them apart by the inputs named in `encoder.onnx` (`processed_signal` for Nemotron, `audio_signal` for Unified, `prompt_index` for the multilingual ones), which also applies to the standard folders, so a folder with another model than its name says still loads.
 
-`models\` is searched in the working directory, next to the exe and up to four parent folders. On first start the choice is detected: **Predefined** if one of its folders is set, otherwise **English** if installed, otherwise **Multilingual**. Switching unloads the old model first. With *Preload Nemotron* on, the new one loads right away.
+`models\` is searched in the working directory, next to the exe and up to four parent folders. On first start the choice is detected: **Predefined** if one of its folders is set, otherwise the first installed model in the order of the list. Switching unloads the old model first. With *Preload the model* on, the new one loads right away.
 
-When the selected **English** or **Multilingual** model is not installed, the app shows no error. At startup, and when loading fails for that reason, it opens the application window on the *Model* tab with a note over it (`ModelNotice` in `src/model.rs`, drawn by `src/ui/application_window/model_notice.rs`). The tab is dimmed, the controls that help are ringed and marked with badges, and a callout below the downloads explains them. Only its ✕ closes it. It also disappears when a download starts or an installed model is selected. When the selected model is missing, the first model whose download finishes becomes the selected one. A **Predefined** folder without model files still reports an error.
+When the selected standard model is not installed, the app shows no error. At startup, and when loading fails for that reason, it opens the application window on the *Dictation* tab with a note over it (`ModelNotice` in `src/model.rs`, drawn by `src/ui/application_window/model_notice.rs`). The tab is dimmed, the controls that help are ringed and marked with badges, and a callout below the downloads explains them. Only its ✕ closes it. It also disappears when a download starts or an installed model is selected. When the selected model is missing, the first model whose download finishes becomes the selected one. A **Predefined** folder without model files still reports an error.
+
+### Nemotron and Unified
+
+| | Nemotron | Unified |
+| --- | --- | --- |
+| Streaming | Cache-aware: each 560 ms chunk is processed once. | Buffered: each 560 ms chunk is processed with 2.8 s of audio before it and 0.56 s after it. The upstream default of 5.6 s before it was too slow on a mid-range CPU. |
+| End of a dictation | The rest is padded to a chunk, then three chunks of silence let the model emit its last words (none when Enter stopped it). | The model flushes its buffer. |
+| Refine on stop | - | With `refine_on_stop` the whole recording is transcribed again in one pass (`transcribe_samples`) and replaces the streamed text. On failure or an empty result the streamed text is kept. |
+| Languages | `set_target_lang` with Nemotron's codes, e.g. `ja-JP` | `set_target_lang` with Unified's codes. `LANGUAGES` in `src/settings.rs` marks which family offers each language, and `model_language` maps a saved language the model does not offer to `auto`. |
+
+While refining, live typing is impossible, so `effective_output` (`src/settings.rs`) turns the output *Live* into *Paste*. The engine decides this when a dictation starts, so a settings change during a dictation cannot mix both. During refining `UiState::refining` is set: the bubble shows an accent border and dot, the ticker shows a pulsing *Refining the text...* (`REFINING_TEXT` in `src/ui/bubble.rs`) instead of the words and holds the words for afterwards, and the status line says the same.
+
+### Model measurements
+
+> [!NOTE]
+>
+> The README sums up the measurements below under [Which model?](README.md#which-model).
+
+The measurements were taken with a small separate program that feeds WAV files through `parakeet-rs` like the app does, on a mid-range 8-core desktop CPU without a dedicated graphics card, with the settings the app uses. Real recordings for such comparisons can be made with the developer setting `record_audio` (see below).
+
+**Speed while dictating.** The audio is processed in chunks of 560 ms. A model keeps up as long as a chunk takes less than that.
+
+| Model | Time per 560 ms chunk | Share of real time | First words after |
+| --- | --- | --- | --- |
+| Nemotron English | 136 ms | 24 % | 0.6 to 1.1 s |
+| Nemotron Multilingual | 130 ms | 23 % | 0.6 to 1.1 s |
+| Unified English | 224 ms | 40 % | 1.7 s |
+| Unified Multilingual | 236 ms | 42 % | 1.7 s |
+
+**Refine on stop** takes about 70 to 80 ms per second of speech: under a second for a 10 s dictation and about 5 s for a minute. While it runs, the bubble has an accent-colored border, the word ticker shows *Refining the text...* and so does the status line.
+
+**Accuracy on real speech** (German, one speaker, recorded with the app). Real errors are wrong or missing words. Differences in spelling only or a corrected grammar slip, are not counted.
+
+| Recording | Nemotron Multilingual | Unified Multilingual, live | Unified Multilingual, refined |
+| --- | --- | --- | --- |
+| Short dictation, 20 s, 45 words | 3 errors | 4 errors | 1 error |
+| News article read aloud, 65 s, about 150 words | about 20 errors, *2.100* became *two* | about 13 errors | about 9 errors, all numbers right |
+
+**Numbers.** The Unified models wrote numbers as digits, live and refined. Nemotron Multilingual wrote them as words or lost them:
+
+| Spoken | Nemotron Multilingual | Unified Multilingual |
+| --- | --- | --- |
+| 2.100 | *zwei* (two) | *2100* |
+| 3.000 | *dreitausend* (three thousand) | *3000* |
+| 23 | *drei und zwanzig* (three and twenty) | *23* |
+
+**Accuracy on synthetic English speech** (Windows text-to-speech, 41 s). Every model made no error on clean speech. With strong background noise (the speech as loud as the noise) Nemotron Multilingual missed 5 % of the words, Unified Multilingual 1 % after refining.
+
+**Why the Unified models use 2.8 s of context.** Upstream they look 5.6 s back. On the test CPU that needed about 350 to 410 ms per chunk, and single chunks took longer than their 560 ms, so the live text fell behind. With 2.8 s the text was as good and the time per chunk about 40 % lower.
+
+These are few recordings of one voice and one CPU. Results depend on the voice, microphone, room and PC. Each history entry shows how long its chunks took, so the models are easy to compare on another machine.
 
 ### Downloads, updates and backups
 

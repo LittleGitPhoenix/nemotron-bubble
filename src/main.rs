@@ -41,7 +41,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use once_cell::sync::OnceCell;
 use parakeet_rs::ort::environment::Environment;
-use parakeet_rs::{ExecutionConfig, ExecutionProvider, Nemotron, NemotronMode};
+use parakeet_rs::{ExecutionConfig, ExecutionProvider, Nemotron, NemotronMode, ParakeetUnified, Transcriber, UnifiedStreamingConfig};
 use core::ffi::c_void;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -125,6 +125,9 @@ pub(crate) static APP: OnceCell<Arc<AppState>> = OnceCell::new();
 #[derive(Debug)]
 pub(crate) struct UiState {
     pub(crate) recording: bool,
+    /// The dictation has stopped and the model transcribes the whole recording again
+    /// (Refine on stop). The bubble and the status line show it.
+    pub(crate) refining: bool,
     pub(crate) visible: bool,
     /// The latest status message, shown under the title of the application window.
     pub(crate) status: String,
@@ -162,6 +165,8 @@ pub(crate) struct AppState {
     pub(crate) settings_tab: AtomicUsize,
     /// Scroll offset (px) of the Settings tab.
     pub(crate) settings_scroll: AtomicI32,
+    /// Scroll offset (px) of the Dictation tab.
+    pub(crate) dictation_scroll: AtomicI32,
     /// Model tab downloads: one state per DOWNLOADABLE_MODELS entry, and the
     /// cancel request for the running download (only one runs at a time).
     pub(crate) downloads: Mutex<Vec<ModelDownloadState>>,
@@ -266,6 +271,7 @@ pub(crate) fn run_app() -> Result<()> {
         capturing_hotkey: AtomicBool::new(false),
         settings_tab: AtomicUsize::new(TAB_HISTORY),
         settings_scroll: AtomicI32::new(0),
+        dictation_scroll: AtomicI32::new(0),
         downloads: Mutex::new(vec![ModelDownloadState::default(); DOWNLOADABLE_MODELS.len()]),
         download_cancel: AtomicBool::new(false),
         update: Mutex::new(UpdateState::default()),
@@ -276,6 +282,7 @@ pub(crate) fn run_app() -> Result<()> {
         history: Mutex::new(history),
         ui: Mutex::new(UiState {
             recording: false,
+            refining: false,
             visible: true,
             status: initial_status,
             model_status: "Not loaded yet.".to_string(),
@@ -320,29 +327,29 @@ pub(crate) fn run_app() -> Result<()> {
 }
 
 pub(crate) fn self_test() -> Result<()> {
-    println!("Loading Nemotron (this can take a while)...");
+    println!("Loading the speech model (this can take a while)...");
     let settings = load_settings();
     println!("Model choice: {}", settings.model.label());
     println!("Language (multilingual only): {}", language_label(&settings.language));
     println!("Processing setting: {}", settings.compute.label());
-    let loaded = load_nemotron(&settings)?;
+    let loaded = load_speech_model(&settings)?;
     let (mut model, model_dir) = (loaded.model, loaded.dir);
     model.reset();
-    let mode = match model.mode() {
-        NemotronMode::EnglishOnly => "English-only",
-        NemotronMode::Multilingual => "Multilingual",
-    };
-    // A few chunks of silence: the first one includes warm-up, so time the rest.
+    let mode = model.traits().label();
+    // A few chunks of silence: the first ones include warm-up (and Unified waits for
+    // the context after a chunk), so time the rest.
     let silence = vec![0.0; model.chunk_samples()];
     let chunk_ms = chunk_duration_ms(&model);
-    let _ = model.transcribe_chunk(&silence)?;
+    for _ in 0..2 {
+        let _ = model.transcribe_chunk(&silence)?;
+    }
     const TIMED_CHUNKS: u32 = 5;
     let started = Instant::now();
     for _ in 0..TIMED_CHUNKS {
         let _ = model.transcribe_chunk(&silence)?;
     }
     let per_chunk_ms = started.elapsed().as_secs_f32() * 1000.0 / TIMED_CHUNKS as f32;
-    println!("Nemotron loaded: {mode}");
+    println!("Model loaded: {mode}");
     println!("Running on: {}", if loaded.on_gpu { "GPU (DirectML)" } else { "CPU" });
     println!("Time per {chunk_ms:.0} ms audio chunk: {per_chunk_ms:.0} ms");
     println!("Model dir: {}", model_dir.display());

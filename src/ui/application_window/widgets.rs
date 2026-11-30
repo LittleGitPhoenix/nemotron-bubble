@@ -2,15 +2,31 @@
 
 use crate::*;
 
-/// Title and detail line of a Model-tab section (its control sits below them).
+/// Title and detail line of a section (its control sits below them).
 pub(crate) unsafe fn section_heading(dc: HDC, top: i32, title: &str, detail: &str) {
+    section_heading_colored(dc, top, title, detail, theme().detail_text);
+}
+
+/// Like `section_heading`, with the detail line in `color`, e.g. for a note.
+pub(crate) unsafe fn section_heading_colored(dc: HDC, top: i32, title: &str, detail: &str, color: Rgb) {
     let width = WINDOW_INNER_RIGHT - WINDOW_INNER_LEFT;
     SelectObject(dc, ui_font() as _);
     SetTextColor(dc, colorref(theme().heading_text));
     text_left(dc, title, WINDOW_INNER_LEFT, top, width, 20);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, colorref(theme().detail_text));
+    SetTextColor(dc, colorref(color));
     text_left(dc, detail, WINDOW_INNER_LEFT, top + 20, width, 18);
+}
+
+/// Title and detail line of a row at `row_top` whose control (a drop-down button or
+/// a picker) sits on the right. The detail line is in `color`.
+pub(crate) unsafe fn row_label_colored(dc: HDC, row_top: i32, title: &str, detail: &str, color: Rgb) {
+    SelectObject(dc, ui_font() as _);
+    SetTextColor(dc, colorref(theme().heading_text));
+    text_left(dc, title, WINDOW_INNER_LEFT, row_top + 1, 200, 20);
+    SelectObject(dc, small_font() as _);
+    SetTextColor(dc, colorref(color));
+    text_left(dc, detail, WINDOW_INNER_LEFT, row_top + 21, 200, 18);
 }
 
 /// Title and detail text of a toggle row at `rect` (the switch itself is drawn in pass 1).

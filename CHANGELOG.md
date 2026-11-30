@@ -17,6 +17,24 @@ ___
 - While recording, the floating bubble has a border in the recording color of the theme.
 - The new setting *Bubble display* on the *Settings* tab chooses what the floating bubble shows. *Waveform* is the bubble as before. *Ticker* makes the bubble wider (280 px instead of 120 px) and shows the recognized words while dictating, scrolling from right to left over the waveform, which is dimmed while text is shown. The words stay for two seconds after the dictation and then fade out. It is saved as `bubble_display` in `settings.json` (`waveform` or `ticker`).
 - The developer setting `record_audio` (off by default, switched on only by editing `settings.json`) saves the audio of every dictation as a WAV file with its transcript in `recordings\` next to the exe, for comparing speech models on real recordings. The files stay on the PC.
+- Two more speech models: *Unified English* (`parakeet-unified-en-0.6b`) and *Unified Multilingual* (`nemotron-labs-unified-asr-0.6b`, 25 European languages). They are downloaded into `models\unified` and `models\unified_multi` and saved as `unified-english` and `unified-multilingual` in `settings.json`. They stream with 2.8 seconds of context before each chunk instead of the upstream 5.6 s, which needs about 40 % less CPU at the comparable text quality.
+- *Refine on stop* (on by default, `refine_on_stop` in `settings.json`). A Unified model transcribes the whole dictation again when it stops and that text is used. While refining, the bubble has a border and a status dot in the accent color, the ticker display shows a gently pulsing *Refining the text...* instead of the words and the status line says the same. Afterwards the ticker shows the words again for two seconds.
+- The README helps to pick a model under *Which model?*. The measurements of speed and accuracy behind it are in README_Technical under *Model measurements*.
+
+### Changed
+
+- The *Model* tab is now the *Dictation* tab and scrolls. The speech models are one list, with the model's name at NVIDIA, an icon button for the download actions, the version and the download progress in each row, instead of a segmented control and a separate *Downloads* section. A model that is being downloaded for the first time cannot be selected until its download has finished. The options of the selected model follow the list, and those it does not have are left out. *Output* and *Recording* follow.
+- Where the text goes is one choice under *Output* on the *Dictation* tab: *Type live*, *Paste on stop* or *Clipboard*, with *Also copy to clipboard* for live typing. It replaces the switches *Type live into cursor*, *Copy final to clipboard* and *Paste final on stop*, and no combination types the text twice any more. It is saved as `output` (`live`, `paste` or `clipboard`) and `also_copy_to_clipboard` in `settings.json`. Older files are converted: live typing stays live typing (a copy on stop stays as *Also copy to clipboard*, a paste next to it is dropped), otherwise pasting, otherwise copying. With all three switches off the text now goes to the clipboard.
+- While *Refine on stop* is on, *Type live* is not available and the text is pasted on stop, because typed text cannot be replaced by the refined text.
+- *Enter stops recording* and *Auto-stop on silence* moved from the *Settings* tab to the *Dictation* tab.
+- The *Language* menu (on the *Dictation* tab and in the tray menu) lists the languages of the selected model. The language is still saved once for the app. A model that does not offer it uses *Auto-detect*, and the *Language* row says so.
+- The models are named *Nemotron English*, *Nemotron Multilingual*, *Unified English*, *Unified Multilingual* and *Predefined folder* everywhere. The line under *Speech model* shows the state only, e.g. *Loaded, German · CPU*, because the list highlights the model.
+- A *Predefined folder* may hold any of the four models. The app recognizes the model from its files.
+- *Preload Nemotron* is called *Preload the model*.
+
+### Fixed
+
+- The log line written after each dictation swapped the processing time and the chunk length ("560 ms per 130 ms chunk").
 
 ___
 

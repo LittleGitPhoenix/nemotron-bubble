@@ -1,16 +1,14 @@
-//! The Settings tab: global shortcut, microphone, behavior toggles and the floating
-//! bubble options. The tab is taller than the card, so it scrolls.
+//! The Settings tab: global shortcut, microphone, app behavior, the floating bubble
+//! options, theme and updates. Everything about a dictation itself is on the
+//! Dictation tab. The tab is taller than the card, so it scrolls.
 
 use crate::*;
 
 // Layout in content coordinates, which equal window coordinates at scroll offset 0.
 pub(crate) const MICROPHONE_SECTION_TOP: i32 = WINDOW_CARD_TOP + 62;
 pub(crate) const SETTINGS_TAB_TOGGLES_TOP: i32 = MICROPHONE_SECTION_TOP + 94;
-// The auto-stop row sits between the switches for dictation and those for the bubble.
-pub(crate) const AUTO_STOP_ROW_INDEX: usize = 8;
-pub(crate) const AUTO_STOP_ROW_TOP: i32 = settings_row_top(AUTO_STOP_ROW_INDEX);
-// The bubble position row follows the switches and the auto-stop row.
-pub(crate) const BUBBLE_POSITION_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 1);
+// The bubble position row follows the switches.
+pub(crate) const BUBBLE_POSITION_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len());
 // The visible part of the tab is the card. The rest is reached by scrolling.
 pub(crate) const SETTINGS_VIEW_TOP: i32 = WINDOW_CARD_TOP;
 pub(crate) const SETTINGS_VIEW_BOTTOM: i32 = WINDOW_HEIGHT - WINDOW_FOOTER_H;
@@ -20,17 +18,15 @@ const PICKER_WIDTH: i32 = 96;
 const PICKER_HEIGHT: i32 = 42;
 const PICKER_TASKBAR_HEIGHT: i32 = 6;
 const PICKER_COLUMNS: i32 = 3;
-// The auto-stop button fits its widest value ("5 min") plus padding.
-const AUTO_STOP_BUTTON_WIDTH: i32 = 88;
 // The bubble display row follows the bubble position row, the theme row follows
 // that. Both buttons fit their widest value ("Waveform", "Monokai") plus padding.
-pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
-pub(crate) const THEME_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
+pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 1);
+pub(crate) const THEME_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
 const THEME_BUTTON_WIDTH: i32 = 116;
 // App updates come last: the switch for automatic checks, then the Updates row
 // with its state and the Check now button.
-pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 4);
-pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 5);
+pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
+pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 4);
 const CHECK_NOW_BUTTON_WIDTH: i32 = 116;
 // Bottom of the content: the Updates row plus the card's padding.
 pub(crate) const SETTINGS_CONTENT_BOTTOM: i32 = UPDATES_ROW_TOP + 44 + 12;
@@ -77,26 +73,6 @@ fn settings_content_y(app: &Arc<AppState>, y: i32) -> Option<i32> {
 /// Where a content rectangle currently is in the window.
 fn settings_on_screen(app: &Arc<AppState>, rect: RectI) -> RectI {
     rect.shifted(-settings_tab_scroll(app))
-}
-
-/// Popup menu with the auto-stop durations, current one checked.
-pub(crate) unsafe fn show_auto_stop_menu(app: &Arc<AppState>) {
-    let menu = CreatePopupMenu();
-    if menu == null_mut() {
-        return;
-    }
-    let current = settings_snapshot(app).silence_auto_stop_secs;
-    for (index, seconds) in SILENCE_AUTO_STOP_CHOICES.iter().enumerate() {
-        let mut flags = MF_STRING;
-        if *seconds == current {
-            flags |= MF_CHECKED;
-        }
-        append_menu_item(menu, flags, IDM_AUTO_STOP_BASE + index, &silence_auto_stop_label(*seconds));
-        if index == 0 {
-            append_menu_separator(menu); // between Off and the durations
-        }
-    }
-    show_menu_below(app, menu, settings_on_screen(app, settings_auto_stop_rect()));
 }
 
 /// Popup menu with the color themes, current one checked.
@@ -170,34 +146,25 @@ pub(crate) fn settings_microphone_rect() -> RectI {
     section_track_rect(MICROPHONE_SECTION_TOP)
 }
 
-/// The toggles of the Settings tab, top to bottom. The auto-stop row is inserted at
-/// AUTO_STOP_ROW_INDEX. The bubble settings come last, followed by the bubble position row.
-pub(crate) const SETTINGS_TAB_TOGGLES: [usize; 10] = [
+/// The toggles of the Settings tab, top to bottom. The bubble settings come last,
+/// followed by the bubble position row.
+pub(crate) const SETTINGS_TAB_TOGGLES: [usize; 6] = [
     SETTINGS_TOGGLE_STARTUP,
-    SETTINGS_TOGGLE_LIVE_TYPE,
-    SETTINGS_TOGGLE_FINAL_CLIPBOARD,
-    SETTINGS_TOGGLE_FINAL_PASTE,
     SETTINGS_TOGGLE_SOUNDS,
     SETTINGS_TOGGLE_WAVEFORM,
     SETTINGS_TOGGLE_TRAY_WAVEFORM,
-    SETTINGS_TOGGLE_ENTER_STOPS,
     SETTINGS_TOGGLE_FLOATING_BUBBLE,
     SETTINGS_TOGGLE_BUBBLE_CLICK_WINDOW,
 ];
 
+/// Whether the switch `id` is on the Settings tab (the others are on the Dictation tab).
+fn on_settings_tab(id: usize) -> bool {
+    SETTINGS_TAB_TOGGLES.contains(&id) || id == SETTINGS_TOGGLE_AUTO_UPDATE
+}
+
 /// Content y of the row at `index` in the list of switches and drop-down rows.
 pub(crate) const fn settings_row_top(index: usize) -> i32 {
     SETTINGS_TAB_TOGGLES_TOP + index as i32 * 49
-}
-
-/// The auto-stop button (opens the duration popup menu), right of its label.
-pub(crate) fn settings_auto_stop_rect() -> RectI {
-    RectI {
-        left: WINDOW_INNER_RIGHT - AUTO_STOP_BUTTON_WIDTH,
-        top: AUTO_STOP_ROW_TOP + 6,
-        right: WINDOW_INNER_RIGHT,
-        bottom: AUTO_STOP_ROW_TOP + 38,
-    }
 }
 
 /// The bubble display button (opens the display popup menu), right of its label.
@@ -344,8 +311,6 @@ pub(crate) fn handle_settings_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
         open_update_panel(app, WindowOrigin::Tray);
     } else if settings_microphone_rect().contains(x, y) {
         unsafe { show_microphone_menu(app) };
-    } else if settings_auto_stop_rect().contains(x, y) {
-        unsafe { show_auto_stop_menu(app) };
     } else if settings_bubble_display_rect().contains(x, y) {
         unsafe { show_bubble_display_menu(app) };
     } else if settings_theme_rect().contains(x, y) {
@@ -359,7 +324,7 @@ pub(crate) fn handle_settings_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
 }
 
 /// Pass 1 of the Settings tab: shortcut button, microphone button, toggle switches,
-/// auto-stop button and bubble position picker (all clipped to the card), and the scrollbar.
+/// bubble position picker, drop-down buttons (all clipped to the card), and the scrollbar.
 pub(crate) fn draw_settings_tab_shapes(
     buf: &mut [u32],
     cw: i32,
@@ -383,10 +348,9 @@ pub(crate) fn draw_settings_tab_shapes(
         // shortcut rebind button (accent while capturing)
         draw_button_bg(card, cw, view_h, settings_shortcut_rect().shifted(dy), capturing);
         draw_button_bg(card, cw, view_h, settings_microphone_rect().shifted(dy), false);
-        for row in rows.iter().filter(|row| row.id != SETTINGS_TOGGLE_PRELOAD) {
+        for row in rows.iter().filter(|row| on_settings_tab(row.id)) {
             draw_toggle(card, cw, view_h, toggle_rect(row.id).shifted(dy), row.enabled);
         }
-        draw_button_bg(card, cw, view_h, settings_auto_stop_rect().shifted(dy), false);
         let picker = bubble_position_picker_rect().shifted(dy);
         draw_bubble_position_picker(card, cw, view_h, picker, settings.bubble_position, dy);
         draw_button_bg(card, cw, view_h, settings_bubble_display_rect().shifted(dy), false);
@@ -401,7 +365,7 @@ pub(crate) fn draw_settings_tab_shapes(
 }
 
 /// Pass 2 of the Settings tab: shortcut row, microphone section, toggle texts
-/// and the auto-stop and Bubble position rows, clipped to the card.
+/// and the rows with a control on the right, clipped to the card.
 pub(crate) unsafe fn draw_settings_tab_text(
     dc: HDC,
     settings: &AppSettings,
@@ -459,16 +423,9 @@ pub(crate) unsafe fn draw_settings_tab_text(
         },
     );
 
-    for row in rows.iter().filter(|row| row.id != SETTINGS_TOGGLE_PRELOAD) {
+    for row in rows.iter().filter(|row| on_settings_tab(row.id)) {
         draw_toggle_text(dc, row, toggle_rect(row.id).shifted(dy));
     }
-
-    // auto-stop: label + detail on the left, popup button on the right
-    row_label(dc, AUTO_STOP_ROW_TOP + dy, "Auto-stop on silence", "Ends a forgotten dictation.");
-    SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, colorref(colors.bright_text));
-    let value = silence_auto_stop_label(settings.silence_auto_stop_secs);
-    text_center(dc, &format!("{value}  \u{25BE}"), settings_auto_stop_rect().shifted(dy));
 
     // bubble position: the detail names the position, the picker is drawn in pass 1
     let position = format!("{}.", settings.bubble_position.label());
@@ -510,10 +467,5 @@ pub(crate) unsafe fn draw_settings_tab_text(
 
 /// Title and detail line of a row at `row_top` whose control sits on the right.
 unsafe fn row_label(dc: HDC, row_top: i32, title: &str, detail: &str) {
-    SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, colorref(theme().heading_text));
-    text_left(dc, title, 40, row_top + 1, 200, 20);
-    SelectObject(dc, small_font() as _);
-    SetTextColor(dc, colorref(theme().detail_text));
-    text_left(dc, detail, 40, row_top + 21, 200, 18);
+    row_label_colored(dc, row_top, title, detail, theme().detail_text);
 }

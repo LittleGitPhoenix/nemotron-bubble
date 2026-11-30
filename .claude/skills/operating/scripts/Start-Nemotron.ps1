@@ -96,7 +96,7 @@ if ($UseModels)
 		if (-not $ModelsDir) { throw 'No downloaded models found. Pass -ModelsDir, or test without -UseModels.' }
 	}
 	$ModelsDir = (Resolve-Path $ModelsDir).Path
-	if ((Split-Path $ModelsDir -Leaf) -ne 'models') { throw "-ModelsDir must be a folder named 'models' (it holds nemotron\ and nemotron_multi\)." }
+	if ((Split-Path $ModelsDir -Leaf) -ne 'models') { throw "-ModelsDir must be a folder named 'models' (it holds the model folders, e.g. nemotron\ and unified_multi\)." }
 	$workingDirectory = Split-Path $ModelsDir
 	"using the models in $ModelsDir (working directory $workingDirectory)"
 }

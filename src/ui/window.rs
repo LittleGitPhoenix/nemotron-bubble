@@ -244,6 +244,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                     match app.settings_tab.load(Ordering::SeqCst) {
                         TAB_HISTORY => scroll_history(app, pixels),
                         TAB_SETTINGS => scroll_settings_tab(app, pixels),
+                        TAB_MODEL => scroll_dictation_tab(app, pixels),
                         _ => {}
                     }
                 }
@@ -253,6 +254,8 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_SHOW_MODEL_NOTICE => {
             if let Some(app) = APP.get() {
                 set_settings_tab(app, TAB_MODEL);
+                // The notice points at the model list, which is at the top of the tab.
+                app.dictation_scroll.store(0, Ordering::SeqCst);
                 show_application_window(WindowOrigin::Bubble);
             }
             0
@@ -300,7 +303,7 @@ pub(crate) fn handle_command(command: usize) {
         }
         id if (IDM_LANG_BASE..IDM_LANG_BASE + LANGUAGES.len()).contains(&id) => {
             if let Some(app) = APP.get() {
-                select_language(app, LANGUAGES[id - IDM_LANG_BASE].0);
+                select_language(app, LANGUAGES[id - IDM_LANG_BASE].code);
             }
         }
         id if (IDM_MIC_BASE..IDM_MIC_BASE + IDM_MIC_MAX).contains(&id) => {

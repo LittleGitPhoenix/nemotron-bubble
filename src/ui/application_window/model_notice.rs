@@ -1,6 +1,6 @@
-//! The annotation over the Model tab that explains how to get a missing speech
+//! The annotation over the Dictation tab that explains how to get a missing speech
 //! model: the tab is dimmed, the controls that solve the problem are ringed and
-//! marked with badges, and a callout below the Downloads rows explains the badges.
+//! marked with badges, and a callout below the download buttons explains the badges.
 
 use crate::*;
 
@@ -45,15 +45,11 @@ pub(crate) fn model_notice_texts(notice: ModelNotice) -> NoticeTexts {
             ],
         },
         ModelNotice::SelectedMissing { selected, installed } => {
-            let use_installed = if installed == ModelChoice::English {
-                "Select English to dictate in English right away.".to_string()
-            } else {
-                format!("Select {} to dictate right away.", installed.label())
-            };
+            let use_installed = format!("Select {} to dictate right away.", installed.label());
             NoticeTexts {
-                title: format!("{} model not found", selected.label()),
+                title: format!("{} not found", selected.label()),
                 body: format!(
-                    "Your settings use the {} model, but it is not on this computer. The {} model is.",
+                    "Your settings use {}, but it is not on this computer. {} is.",
                     selected.label(),
                     installed.label()
                 ),
@@ -82,7 +78,7 @@ fn notice_targets(notice: ModelNotice) -> Vec<(RectI, &'static str)> {
             let mut targets: Vec<(RectI, &'static str)> = (0..DOWNLOADABLE_MODELS.len())
                 .map(|index| (download_button_rect(index), "1"))
                 .collect();
-            targets.push((model_track_rect(), "2"));
+            targets.push((model_list_rect(), "2"));
             targets
         }
         ModelNotice::SelectedMissing { selected, installed } => {
@@ -93,7 +89,7 @@ fn notice_targets(notice: ModelNotice) -> Vec<(RectI, &'static str)> {
     }
 }
 
-/// Top of the callout: below the last Downloads row, leaving room for the pointer.
+/// Top of the callout: below the last download button, leaving room for the pointer.
 fn callout_top() -> i32 {
     download_button_rect(DOWNLOADABLE_MODELS.len() - 1).bottom + CALLOUT_GAP
 }
@@ -325,7 +321,7 @@ pub(crate) unsafe fn draw_model_notice_text(dc: HDC, layout: &NoticeLayout) {
     }
 }
 
-/// A click on the Model tab while the notice shows. The ✕ closes the notice,
+/// A click on the Dictation tab while the notice shows. The ✕ closes the notice,
 /// the rest of the callout swallows clicks so they do not reach the controls
 /// below it. Returns true when the click was handled.
 pub(crate) fn handle_model_notice_click(app: &Arc<AppState>, x: i32, y: i32) -> bool {
@@ -364,9 +360,9 @@ mod tests {
             installed: ModelChoice::English,
         };
         let texts = model_notice_texts(notice);
-        assert_eq!(texts.title, "Multilingual model not found");
-        assert_eq!(texts.steps[0].1, "Select English to dictate in English right away.");
-        assert_eq!(texts.steps[1].1, "Or click Download to get Multilingual (about 2.5\u{A0}GB).");
+        assert_eq!(texts.title, "Nemotron Multilingual not found");
+        assert_eq!(texts.steps[0].1, "Select Nemotron English to dictate right away.");
+        assert_eq!(texts.steps[1].1, "Or click Download to get Nemotron Multilingual (about 2.5\u{A0}GB).");
         let targets = notice_targets(notice);
         assert_eq!(targets.len(), 2);
         assert_eq!(targets[0].0.left, model_rect(ModelChoice::English).left);

@@ -102,6 +102,7 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
     // "Speech model" submenu, current choice checked; locked while dictating.
     let menu_settings = APP.get().map(settings_snapshot).unwrap_or_default();
     let current_model = menu_settings.model;
+    let downloads = APP.get().map(downloads_snapshot).unwrap_or_default();
     let model_menu = CreatePopupMenu();
     if model_menu != null_mut() {
         for (index, choice) in ModelChoice::ALL.iter().enumerate() {
@@ -109,7 +110,7 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
             if *choice == current_model {
                 flags |= MF_CHECKED;
             }
-            if recording || !model_choice_available(&menu_settings, *choice) {
+            if recording || !model_choice_available(&menu_settings, *choice) || model_arriving(&downloads, *choice) {
                 flags |= MF_GRAYED;
             }
             append_menu_item(model_menu, flags, IDM_MODEL_BASE + index, choice.label());
@@ -150,7 +151,9 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
         } else {
             MF_POPUP | MF_GRAYED
         };
-        let text = format!("Language: {}", language_label(&menu_settings.language));
+        // The language the selected model uses, Auto-detect for one it does not offer.
+        let family = selected_model_traits(&menu_settings).map_or(ModelFamily::Nemotron, |traits| traits.family);
+        let text = format!("Language: {}", language_label(model_language(family, &menu_settings.language)));
         append_menu_item(menu, flags, language_menu as usize, &text);
     }
     if compute_menu != null_mut() {
