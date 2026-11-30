@@ -14,7 +14,12 @@ pub(crate) const HF_REPO: &str = "altunenes/parakeet-rs";
 /// The files a model consists of (all of them are downloaded and verified).
 pub(crate) const MODEL_FILES: [&str; 4] = ["encoder.onnx", "encoder.onnx.data", "decoder_joint.onnx", "tokenizer.model"];
 /// The models the Model tab can download, in display order.
-pub(crate) const DOWNLOADABLE_MODELS: [ModelChoice; 2] = [ModelChoice::English, ModelChoice::Multilingual];
+pub(crate) const DOWNLOADABLE_MODELS: [ModelChoice; 4] = [
+    ModelChoice::English,
+    ModelChoice::Multilingual,
+    ModelChoice::UnifiedEnglish,
+    ModelChoice::UnifiedMultilingual,
+];
 const MANIFEST_NAME: &str = "model-info.json";
 // How often a running download or verification repaints its progress.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
@@ -23,6 +28,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 fn repo_folder(choice: ModelChoice) -> &'static str {
     match choice {
         ModelChoice::Multilingual => "nemotron-3.5-asr-streaming-0.6b-onnx",
+        ModelChoice::UnifiedEnglish => "parakeet-unified-en-0.6b",
+        ModelChoice::UnifiedMultilingual => "nemotron-labs-unified-asr-0.6b",
         _ => "nemotron-speech-streaming-en-0.6b",
     }
 }
@@ -106,6 +113,22 @@ impl ModelDownloadState {
     pub(crate) fn busy(&self) -> bool {
         self.activity != DownloadActivity::Idle
     }
+
+    /// The model is not installed yet and its files are on the way, so it cannot be
+    /// selected until they are. An update of an installed model does not count: its
+    /// old files stay usable until the new ones are swapped in.
+    pub(crate) fn arriving(&self) -> bool {
+        self.installed_dir.is_none() && self.busy()
+    }
+}
+
+/// Whether `choice` is a downloadable model that is being downloaded for the first time.
+pub(crate) fn model_arriving(downloads: &[ModelDownloadState], choice: ModelChoice) -> bool {
+    DOWNLOADABLE_MODELS
+        .iter()
+        .position(|model| *model == choice)
+        .and_then(|index| downloads.get(index))
+        .is_some_and(ModelDownloadState::arriving)
 }
 
 fn with_download<R>(app: &Arc<AppState>, index: usize, update: impl FnOnce(&mut ModelDownloadState) -> R) -> R {
@@ -811,6 +834,27 @@ pub(crate) fn replace_file(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_first_download_keeps_a_model_from_being_selected() {
+        let downloading = DownloadActivity::Downloading { done: 1, total: 2 };
+        let state = |activity: DownloadActivity, installed: bool| ModelDownloadState {
+            activity,
+            installed_dir: installed.then(|| PathBuf::from("models")),
+            ..ModelDownloadState::default()
+        };
+        assert!(state(downloading.clone(), false).arriving());
+        assert!(state(DownloadActivity::Verifying { percent: 50 }, false).arriving());
+        // An update leaves the installed files usable, an idle model is not on the way.
+        assert!(!state(downloading.clone(), true).arriving());
+        assert!(!state(DownloadActivity::Idle, false).arriving());
+
+        let mut downloads = vec![ModelDownloadState::default(); DOWNLOADABLE_MODELS.len()];
+        downloads[3] = state(downloading, false);
+        assert!(model_arriving(&downloads, DOWNLOADABLE_MODELS[3]));
+        assert!(!model_arriving(&downloads, DOWNLOADABLE_MODELS[0]));
+        assert!(!model_arriving(&downloads, ModelChoice::Predefined));
+    }
 
     #[test]
     fn to_hex_is_lowercase_and_zero_padded() {

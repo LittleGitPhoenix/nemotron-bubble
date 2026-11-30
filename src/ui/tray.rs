@@ -21,6 +21,10 @@ pub(crate) const IDM_MIC_BASE: usize = 1500;
 pub(crate) const IDM_MIC_MAX: usize = 64;
 // Auto-stop popup menu: one id per SILENCE_AUTO_STOP_CHOICES entry, in that order.
 pub(crate) const IDM_AUTO_STOP_BASE: usize = 1600;
+// Theme popup menu: one id per ThemeChoice, in ThemeChoice::ALL order.
+pub(crate) const IDM_THEME_BASE: usize = 1700;
+// Bubble display popup menu: one id per BubbleDisplay, in BubbleDisplay::ALL order.
+pub(crate) const IDM_BUBBLE_DISPLAY_BASE: usize = 1800;
 // The currently-installed tray HICON. Animated icons are swapped in via NIM_MODIFY
 // and the previous one destroyed, so this tracks what needs cleanup.
 pub(crate) static CURRENT_TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
@@ -98,6 +102,7 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
     // "Speech model" submenu, current choice checked; locked while dictating.
     let menu_settings = APP.get().map(settings_snapshot).unwrap_or_default();
     let current_model = menu_settings.model;
+    let downloads = APP.get().map(downloads_snapshot).unwrap_or_default();
     let model_menu = CreatePopupMenu();
     if model_menu != null_mut() {
         for (index, choice) in ModelChoice::ALL.iter().enumerate() {
@@ -105,7 +110,7 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
             if *choice == current_model {
                 flags |= MF_CHECKED;
             }
-            if recording || !model_choice_available(&menu_settings, *choice) {
+            if recording || !model_choice_available(&menu_settings, *choice) || model_arriving(&downloads, *choice) {
                 flags |= MF_GRAYED;
             }
             append_menu_item(model_menu, flags, IDM_MODEL_BASE + index, choice.label());
@@ -146,7 +151,9 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
         } else {
             MF_POPUP | MF_GRAYED
         };
-        let text = format!("Language: {}", language_label(&menu_settings.language));
+        // The language the selected model uses, Auto-detect for one it does not offer.
+        let family = selected_model_traits(&menu_settings).map_or(ModelFamily::Nemotron, |traits| traits.family);
+        let text = format!("Language: {}", language_label(model_language(family, &menu_settings.language)));
         append_menu_item(menu, flags, language_menu as usize, &text);
     }
     if compute_menu != null_mut() {
@@ -171,7 +178,9 @@ pub(crate) unsafe fn make_tray_icon(level: f32, recording: bool, mic_missing: bo
     const SIZE: i32 = 32;
     let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
     let center = (SIZE as f32 - 1.0) / 2.0;
-    let bg = if recording { 0xFF20242E } else { 0xFF1A1D21 };
+    let colors = theme();
+    let opaque = |(r, g, b): Rgb| argb(r, g, b, 1.0);
+    let bg = opaque(if recording { colors.tray_background_recording } else { colors.tray_background });
     for y in 0..SIZE {
         for x in 0..SIZE {
             let dx = x as f32 - center;
@@ -186,7 +195,7 @@ pub(crate) unsafe fn make_tray_icon(level: f32, recording: bool, mic_missing: bo
     // recording it is modulated by the live level so the icon "breathes".
     let shape = [0.30f32, 0.58, 0.86, 1.0, 0.72, 0.46, 0.66, 0.9, 0.5];
     let lvl = level.clamp(0.0, 1.0);
-    let accent = if recording { 0xFF7AB8FF } else { 0xFF59616F };
+    let accent = opaque(if recording { colors.tray_bars_recording } else { colors.tray_bars });
     for (i, &s) in shape.iter().enumerate() {
         let frac = if recording {
             (0.18 + s * lvl * 0.95).min(1.0)
@@ -212,7 +221,7 @@ pub(crate) unsafe fn make_tray_icon(level: f32, recording: bool, mic_missing: bo
                 let dx = x as f32 - 25.5;
                 let dy = y as f32 - 5.5;
                 if dx * dx + dy * dy <= 6.0 {
-                    pixels[(y * SIZE + x) as usize] = 0xFFFF5C5C;
+                    pixels[(y * SIZE + x) as usize] = opaque(colors.recording);
                 }
             }
         }
@@ -229,8 +238,7 @@ pub(crate) unsafe fn make_tray_icon(level: f32, recording: bool, mic_missing: bo
             };
             0xFF00_0000 | channel(16) | channel(8) | channel(0)
         };
-        let (r, g, b) = MIC_MISSING_RGB;
-        let amber = 0xFF00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32;
+        let amber = opaque(colors.mic_missing);
         for y in 0..SIZE {
             for x in 0..SIZE {
                 let d = sd_segment(x as f32 + 0.5, y as f32 + 0.5, 8.0, 8.0, 24.0, 24.0);
@@ -256,11 +264,12 @@ pub(crate) unsafe fn make_tray_icon(level: f32, recording: bool, mic_missing: bo
                 let idx = (y * SIZE + x) as usize;
                 let ring = (6.4 - d).clamp(0.0, 1.0);
                 if ring > 0.0 {
-                    pixels[idx] = argb(0x1A, 0x1D, 0x21, ring.max(pixel_alpha(pixels[idx])));
+                    let (r, g, b) = colors.tray_background;
+                    pixels[idx] = argb(r, g, b, ring.max(pixel_alpha(pixels[idx])));
                 }
                 let dot = (4.6 - d).clamp(0.0, 1.0);
                 if dot > 0.0 {
-                    pixels[idx] = blend_over(pixels[idx], (0x6E, 0xA2, 0xFF), dot);
+                    pixels[idx] = blend_over(pixels[idx], colors.update_accent, dot);
                 }
             }
         }

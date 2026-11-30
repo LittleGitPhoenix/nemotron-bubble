@@ -168,12 +168,19 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = lparam_point(lparam);
+            if is_application_window(hwnd) && begin_scrollbar_press(hwnd, x, y) {
+                return 0;
+            }
             if should_start_drag(hwnd, x, y) {
                 begin_drag(hwnd);
             }
             0
         }
         WM_MOUSEMOVE => {
+            // The message's own coordinates, so a drag also works with posted messages.
+            if continue_scrollbar_press(lparam_point(lparam).1) {
+                return 0;
+            }
             continue_drag();
             if !is_application_window(hwnd) {
                 let (x, y) = lparam_point(lparam);
@@ -187,7 +194,14 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             }
             0
         }
+        WM_CAPTURECHANGED => {
+            cancel_scrollbar_press();
+            0
+        }
         WM_LBUTTONUP => {
+            if end_scrollbar_press() {
+                return 0;
+            }
             let (x, y) = lparam_point(lparam);
             let was_click = end_drag();
             if was_click {
@@ -240,12 +254,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 if is_application_window(hwnd) {
                     // high word of wparam: signed wheel delta, 120 per notch
                     let delta = ((wparam >> 16) & 0xFFFF) as u16 as i16 as i32;
-                    let pixels = -delta * HISTORY_WHEEL_STEP / 120;
-                    match app.settings_tab.load(Ordering::SeqCst) {
-                        TAB_HISTORY => scroll_history(app, pixels),
-                        TAB_SETTINGS => scroll_settings_tab(app, pixels),
-                        _ => {}
-                    }
+                    scroll_active_tab(app, -delta * HISTORY_WHEEL_STEP / 120);
                 }
             }
             0
@@ -253,6 +262,8 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_SHOW_MODEL_NOTICE => {
             if let Some(app) = APP.get() {
                 set_settings_tab(app, TAB_MODEL);
+                // The notice points at the model list, which is at the top of the tab.
+                app.dictation_scroll.store(0, Ordering::SeqCst);
                 show_application_window(WindowOrigin::Bubble);
             }
             0
@@ -300,7 +311,7 @@ pub(crate) fn handle_command(command: usize) {
         }
         id if (IDM_LANG_BASE..IDM_LANG_BASE + LANGUAGES.len()).contains(&id) => {
             if let Some(app) = APP.get() {
-                select_language(app, LANGUAGES[id - IDM_LANG_BASE].0);
+                select_language(app, LANGUAGES[id - IDM_LANG_BASE].code);
             }
         }
         id if (IDM_MIC_BASE..IDM_MIC_BASE + IDM_MIC_MAX).contains(&id) => {
@@ -311,6 +322,16 @@ pub(crate) fn handle_command(command: usize) {
         id if (IDM_AUTO_STOP_BASE..IDM_AUTO_STOP_BASE + SILENCE_AUTO_STOP_CHOICES.len()).contains(&id) => {
             if let Some(app) = APP.get() {
                 select_silence_auto_stop(app, SILENCE_AUTO_STOP_CHOICES[id - IDM_AUTO_STOP_BASE]);
+            }
+        }
+        id if (IDM_THEME_BASE..IDM_THEME_BASE + ThemeChoice::ALL.len()).contains(&id) => {
+            if let Some(app) = APP.get() {
+                select_theme(app, ThemeChoice::ALL[id - IDM_THEME_BASE]);
+            }
+        }
+        id if (IDM_BUBBLE_DISPLAY_BASE..IDM_BUBBLE_DISPLAY_BASE + BubbleDisplay::ALL.len()).contains(&id) => {
+            if let Some(app) = APP.get() {
+                select_bubble_display(app, BubbleDisplay::ALL[id - IDM_BUBBLE_DISPLAY_BASE]);
             }
         }
         id if (IDM_COMPUTE_BASE..IDM_COMPUTE_BASE + ComputeChoice::ALL.len()).contains(&id) => {

@@ -5,8 +5,9 @@
 //! | File | Content |
 //! | --- | --- |
 //! | `bubble.png` | the floating bubble on transparency, with its soft shadow |
+//! | `bubble-ticker.png` | the ticker display of the bubble while dictating, with words over the dimmed waveform |
 //! | `demo.gif` | the waveform pulsing on a gradient, as a seamless loop |
-//! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data |
+//! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data, split diagonally into *Classic* (top left) and *Monokai* (bottom right) |
 //! | `window-update.png` | the update panel over the Model tab, offering the next minor version |
 //!
 //! Run with `cargo run --release --features assets -- --render-assets docs`. The exe
@@ -40,10 +41,40 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
     {
         let wave = frame_wave(9.0, 48.0);
         let mut buf = vec![0u32; (WIDTH * HEIGHT) as usize];
-        paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &wave, true, true, false);
+        paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &recording_look(&wave));
         let (big, bw, bh) = upscale_premul(&buf, WIDTH as usize, HEIGHT as usize, 2);
         let rgba: Vec<u8> = big.iter().flat_map(|&p| unpremultiply(p)).collect();
         write_png(&dir.join("bubble.png"), bw as u32, bh as u32, &rgba)?;
+    }
+
+    // ---- bubble-ticker.png : the ticker display while dictating, 2x upscaled ----
+    {
+        let width = window_width(BubbleDisplay::Ticker);
+        let pill_width = pill_width(BubbleDisplay::Ticker);
+        let ticker_bars = wave_bar_count(pill_width);
+        let wave: Vec<f32> = (0..ticker_bars)
+            .map(|i| {
+                let syllables = (i as f32 * 0.9).sin().abs();
+                (0.25 + 0.6 * syllables * (0.6 + 0.4 * (i as f32 * 0.37).cos().abs())).clamp(0.06, 1.0)
+            })
+            .collect();
+        let look = BubbleLook {
+            pill_width,
+            waveform: &wave,
+            recording: true,
+            refining: false,
+            wave_enabled: true,
+            mic_missing: false,
+            wave_strength: TICKER_WAVE_STRENGTH,
+        };
+        let mut buf = vec![0u32; (width * HEIGHT) as usize];
+        paint_bubble_into(&mut buf, width, HEIGHT, 0.0, 0.0, &look);
+        let text = "Hey team, quick update on the release. The new ticker shows the words";
+        let shown = unsafe { text_width_in(ticker_font(), text) } as f32;
+        draw_ticker_text(&mut buf, width, HEIGHT, text, shown, 1.0);
+        let (big, bw, bh) = upscale_premul(&buf, width as usize, HEIGHT as usize, 2);
+        let rgba: Vec<u8> = big.iter().flat_map(|&p| unpremultiply(p)).collect();
+        write_png(&dir.join("bubble-ticker.png"), bw as u32, bh as u32, &rgba)?;
     }
 
     // ---- demo.gif : bubble pulsing on a gradient ----
@@ -61,7 +92,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         for t in 0..FRAMES {
             let wave = frame_wave(t as f32, FRAMES as f32);
             let mut buf = vec![0u32; (WIDTH * HEIGHT) as usize];
-            paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &wave, true, true, false);
+            paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &recording_look(&wave));
             let (big, _, _) = upscale_premul(&buf, WIDTH as usize, HEIGHT as usize, scale);
             let mut frame = bg.clone();
             composite_over(&mut frame, HERO_W, HERO_H, &big, bw, bh, ox, oy);
@@ -75,10 +106,10 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         let history = demo_history();
         let cw = WINDOW_WIDTH;
         let ch = WINDOW_HEIGHT;
-        // The Model tab shows the multilingual model with a language chosen, so
-        // the Language control is not greyed out in the README.
+        // The Dictation tab shows Unified Multilingual with a language chosen, so the
+        // README shows the Language and Refine on stop rows.
         let multilingual = AppSettings {
-            model: ModelChoice::Multilingual,
+            model: ModelChoice::UnifiedMultilingual,
             language: "de".to_string(),
             ..AppSettings::default()
         };
@@ -102,22 +133,31 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
             },
             skipped: false,
         };
-        let model_status = "Loaded: Multilingual (German) · CPU";
+        let model_status = "Loaded, German · CPU";
         let update_status = format!("Nemotron Bubble {next} is available.");
-        for (tab, name, settings, status, model_status, update) in [
-            (TAB_HISTORY, "window-history.png", AppSettings::default(), ready.as_str(), "", UpdateView::default()),
+        // The tabs in the README table are split diagonally into Classic (top left) and
+        // Monokai (bottom right). The update panel is shown in Classic only.
+        for (tab, name, settings, status, model_status, update, split) in [
+            (TAB_HISTORY, "window-history.png", AppSettings::default(), ready.as_str(), "", UpdateView::default(), true),
             (
                 TAB_MODEL,
                 "window-model.png",
                 multilingual.clone(),
-                "Downloading the English model...",
+                "Downloading Nemotron English...",
                 model_status,
                 UpdateView::default(),
+                true,
             ),
-            (TAB_SETTINGS, "window-settings.png", AppSettings::default(), ready.as_str(), "", UpdateView::default()),
-            (TAB_MODEL, "window-update.png", multilingual, update_status.as_str(), model_status, update_offered),
+            (TAB_SETTINGS, "window-settings.png", AppSettings::default(), ready.as_str(), "", UpdateView::default(), true),
+            (TAB_MODEL, "window-update.png", multilingual, update_status.as_str(), model_status, update_offered, false),
         ] {
-            if let Some(mut canvas) = unsafe { Canvas::new(cw, ch) } {
+            let themes: &[ThemeChoice] = if split { &[ThemeChoice::Classic, ThemeChoice::Monokai] } else { &[ThemeChoice::Classic] };
+            let mut renders: Vec<Vec<u8>> = Vec::new();
+            for &choice in themes {
+                set_active_theme(choice);
+                let Some(mut canvas) = (unsafe { Canvas::new(cw, ch) }) else {
+                    continue;
+                };
                 let view = HistoryView {
                     items: &history,
                     scroll: 0,
@@ -127,13 +167,22 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                     scroll: 0,
                     microphone_in_use: Some("Microphone (USB Audio)".to_string()),
                 };
-                // Downloads: English halfway through its download, Multilingual installed and current.
+                // Downloads: Nemotron English halfway through its download, Nemotron
+                // Multilingual not downloaded, both Unified models installed and current.
                 let downloads = [
                     ModelDownloadState {
                         activity: DownloadActivity::Downloading {
                             done: 1_032_000_000,
                             total: 2_517_642_476,
                         },
+                        ..ModelDownloadState::default()
+                    },
+                    ModelDownloadState::default(),
+                    ModelDownloadState {
+                        installed_dir: Some(PathBuf::from("models")),
+                        installed_bytes: 2_597_582_765,
+                        local_date: Some("2026-10-22".to_string()),
+                        up_to_date: Some(true),
                         ..ModelDownloadState::default()
                     },
                     ModelDownloadState {
@@ -152,6 +201,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                         model_status,
                         &view,
                         &settings_view,
+                        0,
                         &downloads,
                         None,
                         &update,
@@ -159,14 +209,34 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                         tab,
                     )
                 };
-                let rgba = window_to_rgba(canvas.pixels(), cw as usize, ch as usize, 16.0);
-                write_png(&dir.join(name), cw as u32, ch as u32, &rgba)?;
+                renders.push(window_to_rgba(canvas.pixels(), cw as usize, ch as usize, WINDOW_CORNER_RADIUS));
             }
+            set_active_theme(ThemeChoice::Classic);
+            let rgba = match renders.as_slice() {
+                [classic, monokai] => split_diagonally(classic, monokai, cw as usize, ch as usize),
+                [single] => single.clone(),
+                _ => continue,
+            };
+            write_png(&dir.join(name), cw as u32, ch as u32, &rgba)?;
         }
     }
 
-    println!("Wrote bubble.png, demo.gif and window-<tab>.png to {out_dir}");
+    println!("Wrote bubble.png, bubble-ticker.png, demo.gif and window-<tab>.png to {out_dir}");
     Ok(())
+}
+
+/// The waveform bubble while recording, with `wave` as its bars.
+#[cfg(feature = "assets")]
+fn recording_look(wave: &[f32]) -> BubbleLook<'_> {
+    BubbleLook {
+        pill_width: PILL_W,
+        waveform: wave,
+        recording: true,
+        refining: false,
+        wave_enabled: true,
+        mic_missing: false,
+        wave_strength: 1.0,
+    }
 }
 
 #[cfg(feature = "assets")]
@@ -309,6 +379,29 @@ pub(crate) fn window_to_rgba(buf: &[u32], w: usize, h: usize, radius: f32) -> Ve
             out[i + 1] = ((p >> 8) & 0xff) as u8;
             out[i + 2] = (p & 0xff) as u8;
             out[i + 3] = (cov * 255.0) as u8;
+        }
+    }
+    out
+}
+
+/// Combine two RGBA images of the same size along the diagonal from the bottom-left to
+/// the top-right corner: `top_left` above it, `bottom_right` below it, with an
+/// anti-aliased seam.
+#[cfg(feature = "assets")]
+pub(crate) fn split_diagonally(top_left: &[u8], bottom_right: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let (width, height) = (w as f32, h as f32);
+    // The distance in pixels from the diagonal, positive below it.
+    let normal_length = (1.0 / (width * width) + 1.0 / (height * height)).sqrt();
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let distance = ((x as f32 + 0.5) / width + (y as f32 + 0.5) / height - 1.0) / normal_length;
+            let weight = (0.5 + distance).clamp(0.0, 1.0);
+            let i = (y * w + x) * 4;
+            for channel in i..i + 4 {
+                let mixed = top_left[channel] as f32 * (1.0 - weight) + bottom_right[channel] as f32 * weight;
+                out[channel] = mixed.round() as u8;
+            }
         }
     }
     out

@@ -7,7 +7,7 @@ use crate::*;
 pub(crate) const HISTORY_TITLE_TOP: i32 = WINDOW_CARD_TOP + 14;
 pub(crate) const HISTORY_LIST_TOP: i32 = WINDOW_CARD_TOP + 52;
 pub(crate) const HISTORY_LIST_BOTTOM: i32 = WINDOW_HEIGHT - WINDOW_FOOTER_H - 12;
-// Text column (the scrollbar sits in the 12 px to the right of it).
+// Text column (the scrollbar sits 20 px right of it).
 pub(crate) const HISTORY_TEXT_LEFT: i32 = WINDOW_INNER_LEFT;
 pub(crate) const HISTORY_TEXT_RIGHT: i32 = WINDOW_INNER_RIGHT - 8;
 pub(crate) const HISTORY_HEADER_H: i32 = 16;
@@ -121,13 +121,20 @@ pub(crate) unsafe fn measure_history_list(dc: HDC, history: &HistoryView) -> His
 
 /// Pass 1 of the History tab: the trash button and the scrollbar.
 pub(crate) fn draw_history_shapes(buf: &mut [u32], cw: i32, ch: i32, list: &HistoryList) {
-    let view_h = HISTORY_LIST_BOTTOM - HISTORY_LIST_TOP;
-    let content_h = list.layout.content_h;
-    let scroll = list.layout.scroll;
     draw_button_bg(buf, cw, ch, clear_history_rect(), false);
-    // thin scrollbar, only when the list is longer than the view
-    let track_x = WINDOW_INNER_RIGHT + 4;
-    draw_scrollbar(buf, cw, ch, track_x, HISTORY_LIST_TOP, view_h, content_h, scroll);
+    draw_scrollbar(buf, cw, ch, &history_scrollbar(list.layout.content_h, list.layout.scroll));
+}
+
+/// The scrollbar of the History tab. It spans the whole list.
+pub(crate) fn history_scrollbar(content_h: i32, scroll: i32) -> Scrollbar {
+    let view_h = HISTORY_LIST_BOTTOM - HISTORY_LIST_TOP;
+    Scrollbar {
+        track_top: HISTORY_LIST_TOP,
+        track_h: view_h,
+        view_h,
+        content_h,
+        scroll,
+    }
 }
 
 /// Pass 2 of the History tab: title, trash glyph and the entries. Records the
@@ -135,17 +142,18 @@ pub(crate) fn draw_history_shapes(buf: &mut [u32], cw: i32, ch: i32, list: &Hist
 pub(crate) unsafe fn draw_history_text(dc: HDC, history: &HistoryView, list: &mut HistoryList) {
     let scroll = list.layout.scroll;
 
+    let colors = theme();
     // title row: "Recent dictations" left, trash button right
     SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     text_left(dc, "Recent dictations", WINDOW_INNER_LEFT, HISTORY_TITLE_TOP, 220, 20);
     SelectObject(dc, icon_font_large() as _);
-    SetTextColor(dc, rgb(214, 220, 230));
+    SetTextColor(dc, colorref(colors.icon_glyph));
     text_center(dc, GLYPH_TRASH, clear_history_rect());
 
     if history.items.is_empty() {
         SelectObject(dc, small_font() as _);
-        SetTextColor(dc, rgb(126, 136, 150));
+        SetTextColor(dc, colorref(colors.detail_text));
         text_left(dc, "No dictations yet.", HISTORY_TEXT_LEFT, HISTORY_LIST_TOP, 260, 18);
     }
 
@@ -167,10 +175,10 @@ pub(crate) unsafe fn draw_history_text(dc: HDC, history: &HistoryView, list: &mu
         };
         SelectObject(dc, icon_font() as _);
         if history.copied == Some(index) {
-            SetTextColor(dc, rgb(110, 200, 140));
+            SetTextColor(dc, colorref(colors.success_text));
             text_center(dc, GLYPH_CHECK, icon);
         } else {
-            SetTextColor(dc, rgb(150, 160, 176));
+            SetTextColor(dc, colorref(colors.copy_glyph));
             text_center(dc, GLYPH_COPY, icon);
         }
         // clickable while at least partly visible (the first icon starts 1 px above the list)
@@ -178,12 +186,12 @@ pub(crate) unsafe fn draw_history_text(dc: HDC, history: &HistoryView, list: &mu
             list.layout.hits.push((icon, index));
         }
         SelectObject(dc, tiny_font() as _);
-        SetTextColor(dc, rgb(126, 136, 150));
+        SetTextColor(dc, colorref(colors.detail_text));
         text_left(dc, &item.header(), HISTORY_TEXT_LEFT + 20, y + 1, text_w - 20, HISTORY_HEADER_H);
 
         // the dictated text, bright and word-wrapped
         SelectObject(dc, ui_font() as _);
-        SetTextColor(dc, rgb(226, 231, 239));
+        SetTextColor(dc, colorref(colors.content_text));
         let mut rect = RECT {
             left: HISTORY_TEXT_LEFT,
             top: y + HISTORY_HEADER_H + 2,

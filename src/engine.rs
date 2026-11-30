@@ -7,7 +7,7 @@ pub(crate) const NEMOTRON_SAMPLE_RATE: f64 = 16_000.0;
 /// Length of the model's streaming chunk in milliseconds, e.g. 560 for the
 /// default export. The chunk size itself comes from the model (`chunk_samples`),
 /// because it depends on the latency profile the model was exported with.
-pub(crate) fn chunk_duration_ms(model: &Nemotron) -> f64 {
+pub(crate) fn chunk_duration_ms(model: &SpeechModel) -> f64 {
     model.chunk_samples() as f64 * 1000.0 / NEMOTRON_SAMPLE_RATE
 }
 
@@ -16,7 +16,7 @@ pub(crate) enum EngineCommand {
     Preload,
     /// Drop the loaded model (frees its RAM), e.g. after switching models.
     Unload,
-    /// Set the spoken language of the multilingual model (a LANGUAGES code).
+    /// Set the spoken language of the multilingual models (a LANGUAGES code).
     SetLanguage(String),
     Start,
     Audio(Vec<f32>),
@@ -25,10 +25,13 @@ pub(crate) enum EngineCommand {
 }
 
 /// The audio side of one dictation, free of UI and output: collects 16 kHz
-/// samples into the model's chunks, transcribes them, and on stop transcribes the
-/// buffered rest and a few chunks of silence. Tests feed recorded audio through it.
+/// samples into the model's chunks, transcribes them, and on stop lets the model
+/// finish its stream. Keeps the whole recording when it is refined or saved.
+/// Tests feed recorded audio through it.
 pub(crate) struct Dictation {
     buffer: Vec<f32>,
+    /// The whole recording, only when `start` was asked to keep it.
+    audio: Option<Vec<f32>>,
     // Inference time of the current dictation, logged on stop (GPU vs CPU check).
     chunk_time: Duration,
     chunk_count: u32,
@@ -37,24 +40,29 @@ pub(crate) struct Dictation {
 /// The outcome of a finished dictation.
 pub(crate) struct FinishedDictation {
     pub(crate) transcript: String,
-    /// Chunks transcribed while recording. The rest and the silence flush on stop are not counted.
+    /// Chunks transcribed while recording. The rest and the flush on stop are not counted.
     pub(crate) chunk_count: u32,
     /// Average inference time per chunk. None when no full chunk was transcribed.
     pub(crate) ms_per_chunk: Option<f32>,
+    /// The whole recording (16 kHz mono), when `start` was asked to keep it.
+    pub(crate) audio: Option<Vec<f32>>,
 }
 
 impl Dictation {
     pub(crate) fn new() -> Self {
         Self {
             buffer: Vec::new(),
+            audio: None,
             chunk_time: Duration::ZERO,
             chunk_count: 0,
         }
     }
 
-    /// Starts a new dictation and resets the model's streaming state.
-    pub(crate) fn start(&mut self, model: &mut Nemotron) {
+    /// Starts a new dictation and resets the model's streaming state. `keep_audio`
+    /// keeps the whole recording for refining or saving it on stop.
+    pub(crate) fn start(&mut self, model: &mut SpeechModel, keep_audio: bool) {
         self.buffer.clear();
+        self.audio = keep_audio.then(Vec::new);
         self.chunk_time = Duration::ZERO;
         self.chunk_count = 0;
         model.reset();
@@ -63,7 +71,10 @@ impl Dictation {
     /// Adds 16 kHz samples and transcribes every complete chunk. `on_text`
     /// receives the new text of each chunk that produced some. Stops at the
     /// first error.
-    pub(crate) fn push_audio(&mut self, model: &mut Nemotron, samples: &[f32], mut on_text: impl FnMut(&str)) -> Result<()> {
+    pub(crate) fn push_audio(&mut self, model: &mut SpeechModel, samples: &[f32], mut on_text: impl FnMut(&str)) -> Result<()> {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.extend_from_slice(samples);
+        }
         let chunk_size = model.chunk_samples();
         self.buffer.extend_from_slice(samples);
         while self.buffer.len() >= chunk_size {
@@ -72,7 +83,7 @@ impl Dictation {
             let result = model.transcribe_chunk(&chunk);
             self.chunk_time += started.elapsed();
             self.chunk_count += 1;
-            let text = result.map_err(|err| anyhow!("{err:#}"))?;
+            let text = result?;
             if !text.is_empty() {
                 on_text(&text);
             }
@@ -80,34 +91,19 @@ impl Dictation {
         Ok(())
     }
 
-    /// Transcribes the buffered rest (padded with silence to a full chunk) and
-    /// `flush_passes` chunks of silence, which let the model emit its last words.
-    /// `on_text` receives the text these passes add. Their errors are ignored,
-    /// because the text recognized so far is still worth keeping.
-    pub(crate) fn finish(&mut self, model: &mut Nemotron, flush_passes: usize, mut on_text: impl FnMut(&str)) -> FinishedDictation {
-        let chunk_size = model.chunk_samples();
-        let mut transcribe = |chunk: &[f32]| {
-            if let Ok(text) = model.transcribe_chunk(chunk) {
-                if !text.is_empty() {
-                    on_text(&text);
-                }
-            }
-        };
-        if !self.buffer.is_empty() {
-            self.buffer.resize(chunk_size, 0.0);
-            transcribe(&self.buffer);
-            self.buffer.clear();
-        }
-        let silence = vec![0.0; chunk_size];
-        for _ in 0..flush_passes {
-            transcribe(&silence);
-        }
+    /// Lets the model finish its stream: the buffered rest and, for Nemotron,
+    /// `flush_passes` chunks of silence, which let it emit its last words. `on_text`
+    /// receives the text this adds.
+    pub(crate) fn finish(&mut self, model: &mut SpeechModel, flush_passes: usize, on_text: impl FnMut(&str)) -> FinishedDictation {
+        model.finish_stream(&self.buffer, flush_passes, on_text);
+        self.buffer.clear();
 
         let finished = FinishedDictation {
-            transcript: model.get_transcript(),
+            transcript: model.transcript(),
             chunk_count: self.chunk_count,
             ms_per_chunk: (self.chunk_count > 0)
                 .then(|| self.chunk_time.as_secs_f32() * 1000.0 / self.chunk_count as f32),
+            audio: self.audio.take(),
         };
         self.chunk_time = Duration::ZERO;
         self.chunk_count = 0;
@@ -115,12 +111,79 @@ impl Dictation {
     }
 }
 
+/// Load the selected model for a preload or a dictation and show what was loaded.
+fn load_for_engine(app: &Arc<AppState>) -> Result<LoadedModel> {
+    let settings = settings_snapshot(app);
+    let loaded = load_speech_model(&settings)?;
+    let label = model_status_label(&loaded.model, &settings.language, loaded.on_gpu);
+    update_ui(app, |ui| ui.model_status = label);
+    clear_model_notice(app);
+    Ok(loaded)
+}
+
+/// The final text of a refining dictation: the whole recording transcribed again.
+/// Falls back to the streamed `transcript` when refining fails or finds nothing.
+fn refine_text(app: &Arc<AppState>, model: &mut SpeechModel, audio: &[f32], transcript: String) -> String {
+    update_ui(app, |ui| {
+        ui.refining = true;
+        ui.status = "Refining the text...".to_string();
+    });
+    let started = Instant::now();
+    match model.refine(audio) {
+        Ok(refined) if !refined.trim().is_empty() => {
+            log_info(&format!(
+                "Refined {:.1} s of audio in {:.1} s",
+                audio.len() as f64 / NEMOTRON_SAMPLE_RATE,
+                started.elapsed().as_secs_f32()
+            ));
+            refined
+        }
+        Ok(_) => {
+            log_info("Refining found no text, the streamed text is kept.");
+            transcript
+        }
+        Err(err) => {
+            log_error(&format!("Refining failed, the streamed text is kept: {err:#}"));
+            transcript
+        }
+    }
+}
+
+/// Deliver the final text of a dictation as `output` says and return the status line.
+fn deliver_text(app: &Arc<AppState>, settings: &AppSettings, output: OutputMode, text: &str) -> String {
+    let copy = |done: &str| match set_clipboard_text(text, hwnd_from_app(app)) {
+        Ok(()) => done.to_string(),
+        Err(err) => {
+            log_error(&format!("Clipboard failed: {err:#}"));
+            format!("Clipboard failed: {err}")
+        }
+    };
+    match output {
+        OutputMode::Paste => {
+            match paste_text_to_target(text, hwnd_from_app(app), target_hwnd_from_app(app), settings.paste_delay_ms) {
+                Ok(()) => "Stopped. The text was pasted.".to_string(),
+                Err(err) => {
+                    log_error(&format!("Final paste failed: {err:#}"));
+                    format!("Final paste failed: {err}")
+                }
+            }
+        }
+        OutputMode::Clipboard => copy("Stopped. The text was copied to the clipboard."),
+        OutputMode::Live if settings.also_copy_to_clipboard => copy("Stopped. The text was typed live and copied."),
+        OutputMode::Live => "Stopped. The text was typed live.".to_string(),
+    }
+}
+
 pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
-    let mut model: Option<Nemotron> = None;
+    let mut model: Option<SpeechModel> = None;
     let mut model_path = PathBuf::new();
     let mut on_gpu = false;
     let mut active = false;
     let mut dictation = Dictation::new();
+    // Decided when a dictation starts, so a change of the settings during it cannot
+    // mix live typing and refining.
+    let mut refining = false;
+    let mut record_audio = false;
     // Set after a failed background preload so that unrelated settings toggles
     // (each of which re-sends Preload) don't pop the same error dialog again.
     // Cleared by a model switch (Unload); an explicit Start always retries.
@@ -133,25 +196,16 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                     continue;
                 }
                 update_ui(&app, |ui| {
-                    ui.status = "Loading Nemotron...".to_string();
+                    ui.status = "Loading the speech model...".to_string();
                     ui.model_status = "Loading...".to_string();
                 });
-                match load_nemotron(&settings_snapshot(&app)) {
+                match load_for_engine(&app) {
                     Ok(loaded) => {
-                        let label = model_status_label(
-                            &loaded.model,
-                            &settings_snapshot(&app).language,
-                            loaded.on_gpu,
-                        );
                         model = Some(loaded.model);
-                        clear_model_notice(&app);
                         model_path = loaded.dir;
                         on_gpu = loaded.on_gpu;
                         let status = ready_status(&settings_snapshot(&app));
-                        update_ui(&app, |ui| {
-                            ui.status = status;
-                            ui.model_status = label;
-                        });
+                        update_ui(&app, |ui| ui.status = status);
                     }
                     Err(err) => {
                         preload_failed = true;
@@ -167,44 +221,35 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 active = false;
                 preload_failed = false;
                 if model.take().is_some() {
-                    log_info(&format!("Unloaded Nemotron model from {}", model_path.display()));
+                    log_info(&format!("Unloaded the speech model from {}", model_path.display()));
                 }
                 update_ui(&app, |ui| {
                     ui.model_status = "Not loaded yet.".to_string();
                 });
             }
             Ok(EngineCommand::SetLanguage(language)) => {
-                // Nothing loaded (or English-only): the saved setting is applied
-                // when the multilingual model loads.
+                // Nothing loaded: the saved setting is applied when the model loads.
+                // English models ignore it.
                 if let Some(loaded) = model.as_mut() {
-                    if loaded.mode() == NemotronMode::Multilingual {
-                        match apply_language(loaded, &language) {
-                            Ok(()) => {
-                                let label = model_status_label(loaded, &language, on_gpu);
-                                update_ui(&app, |ui| ui.model_status = label);
-                            }
-                            Err(err) => log_error(&format!("{err:#}")),
+                    match apply_language(loaded, &language) {
+                        Ok(()) => {
+                            let label = model_status_label(loaded, &language, on_gpu);
+                            update_ui(&app, |ui| ui.model_status = label);
                         }
+                        Err(err) => log_error(&format!("{err:#}")),
                     }
                 }
             }
             Ok(EngineCommand::Start) => {
                 if model.is_none() {
                     update_ui(&app, |ui| {
-                        ui.status = "Loading Nemotron model...".to_string();
+                        ui.status = "Loading the speech model...".to_string();
                         ui.model_status = "Loading...".to_string();
                     });
-                    match load_nemotron(&settings_snapshot(&app)) {
+                    match load_for_engine(&app) {
                         Ok(loaded) => {
                             preload_failed = false;
-                            let label = model_status_label(
-                                &loaded.model,
-                                &settings_snapshot(&app).language,
-                                loaded.on_gpu,
-                            );
-                            update_ui(&app, |ui| ui.model_status = label);
                             model = Some(loaded.model);
-                            clear_model_notice(&app);
                             model_path = loaded.dir;
                             on_gpu = loaded.on_gpu;
                         }
@@ -222,11 +267,16 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 }
 
                 if let Some(model) = model.as_mut() {
-                    dictation.start(model);
+                    let settings = settings_snapshot(&app);
+                    refining = settings.refine_on_stop && model.traits().can_refine();
+                    record_audio = settings.record_audio;
+                    dictation.start(model, refining || record_audio);
                     active = true;
                     update_ui(&app, |ui| {
                         ui.recording = true;
+                        ui.refining = false;
                         ui.status = "Listening...".to_string();
+                        ui.ticker.clear();
                     });
                     play_start_sound(&app);
                 }
@@ -241,9 +291,9 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
 
                 let result = dictation.push_audio(model, &samples, |text| {
                     let settings = settings_snapshot(&app);
-                    let live_type = settings.live_type_into_cursor;
-                    // Type the new words directly via Unicode keystrokes —
-                    // the clipboard stays untouched until the final stop.
+                    let live_type = effective_output(&settings, refining) == OutputMode::Live;
+                    // Type the new words directly via Unicode keystrokes, so the
+                    // clipboard stays untouched until the final stop.
                     let type_result = if live_type {
                         type_unicode_text(
                             text,
@@ -260,6 +310,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                         if !text.is_empty() {
                             ui.last_voice = Instant::now();
                         }
+                        ui.ticker.push(text);
                         ui.status = if let Err(err) = type_result {
                             format!("Live typing failed: {err}")
                         } else if live_type {
@@ -287,8 +338,15 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 if active {
                     active = false;
                     if let Some(model) = model.as_mut() {
+                        let settings = settings_snapshot(&app);
+                        let output = effective_output(&settings, refining);
                         let flush_passes = if fast { 0 } else { 3 };
-                        let finished = dictation.finish(model, flush_passes, |text| paste_live_tail(&app, text));
+                        let finished = dictation.finish(model, flush_passes, |text| {
+                            if output == OutputMode::Live {
+                                type_live_text(&app, text);
+                            }
+                            update_ui(&app, |ui| ui.ticker.push(text));
+                        });
 
                         let stats = finished
                             .ms_per_chunk
@@ -297,57 +355,31 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                             log_info(&format!(
                                 "Dictation: {} chunks, {:.0} ms per {:.0} ms chunk on the {}",
                                 finished.chunk_count,
-                                chunk_duration_ms(model),
                                 stats.ms_per_chunk,
+                                chunk_duration_ms(model),
                                 if stats.on_gpu { "GPU" } else { "CPU" }
                             ));
                         }
 
-                        let final_text = finished.transcript;
-                        let has_final = !final_text.trim().is_empty();
-                        let settings = settings_snapshot(&app);
-                        let mut final_status = if !has_final {
-                            "No speech detected.".to_string()
-                        } else if settings.live_type_into_cursor {
-                            "Stopped. Text was typed live.".to_string()
-                        } else {
-                            "Stopped. The text is in the history.".to_string()
-                        };
-
-                        if has_final {
-                            add_history(&app, final_text.clone(), stats);
-                            // Paste-on-stop already writes the clipboard via Ctrl+V, so
-                            // only do a standalone copy when not pasting — never both.
-                            if settings.paste_final_on_stop {
-                                final_status = match paste_text_to_target(
-                                    &final_text,
-                                    hwnd_from_app(&app),
-                                    target_hwnd_from_app(&app),
-                                    settings.paste_delay_ms,
-                                ) {
-                                    Ok(()) => "Stopped. Final transcript pasted.".to_string(),
-                                    Err(err) => {
-                                        log_error(&format!("Final paste failed: {err:#}"));
-                                        format!("Final paste failed: {err}")
-                                    }
-                                };
-                            } else if settings.copy_final_to_clipboard {
-                                final_status =
-                                    match set_clipboard_text(&final_text, hwnd_from_app(&app)) {
-                                        Ok(()) => {
-                                            "Stopped. Final transcript copied to clipboard."
-                                                .to_string()
-                                        }
-                                        Err(err) => {
-                                            log_error(&format!("Clipboard failed: {err:#}"));
-                                            format!("Clipboard failed: {err}")
-                                        }
-                                    };
+                        let mut final_text = finished.transcript;
+                        if let Some(audio) = &finished.audio {
+                            if refining {
+                                final_text = refine_text(&app, model, audio, final_text);
+                            }
+                            if record_audio {
+                                save_dictation_audio(audio, &final_text);
                             }
                         }
 
+                        let final_status = if final_text.trim().is_empty() {
+                            "No speech detected.".to_string()
+                        } else {
+                            add_history(&app, final_text.clone(), stats);
+                            deliver_text(&app, &settings, output, &final_text)
+                        };
                         update_ui(&app, |ui| {
                             ui.recording = false;
+                            ui.refining = false;
                             ui.status = final_status;
                         });
                     }
@@ -359,7 +391,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                     });
                 }
                 // If this stop was triggered by Enter, submit now that the full
-                // transcript has been typed.
+                // transcript has been typed or pasted.
                 if app.enter_pending.swap(false, Ordering::SeqCst) {
                     let _ = unsafe { send_enter() };
                 }
@@ -450,26 +482,39 @@ mod tests {
     /// Loads a model on the CPU from the folder that NEMOTRON_TEST_MODELS points to.
     /// The app never reads that variable, and build-wsl.ps1 -Test -WithModels sets
     /// it for the test process only.
-    fn load_test_model(choice: ModelChoice) -> Nemotron {
+    fn load_test_model(choice: ModelChoice) -> SpeechModel {
         let models = env::var_os("NEMOTRON_TEST_MODELS").map(PathBuf::from).expect(
-            "NEMOTRON_TEST_MODELS must point to a models folder with nemotron and nemotron_multi \
-             (build-wsl.ps1 -Test -WithModels sets it)",
+            "NEMOTRON_TEST_MODELS must point to a models folder with nemotron, nemotron_multi, \
+             unified and unified_multi (build-wsl.ps1 -Test -WithModels sets it)",
         );
         let dir = models.join(choice.folder_name().expect("a standard model"));
         assert!(has_model_files(&dir), "no model files in {}", dir.display());
-        load_with_device(&dir, false).unwrap_or_else(|err| panic!("{err:#}"))
+        let traits = choice.traits().expect("a standard model");
+        assert_eq!(detect_model_traits(&dir).unwrap(), traits, "the files in {} are another model", dir.display());
+        let model = load_with_device(&dir, traits.family, false).unwrap_or_else(|err| panic!("{err:#}"));
+        assert_eq!(model.traits(), traits);
+        // The README and CHANGELOG describe every model with 560 ms chunks.
+        assert_eq!(chunk_duration_ms(&model), 560.0);
+        model
+    }
+
+    /// What a dictation of the sample produced.
+    struct DictatedSample {
+        transcript: String,
+        /// The text that would have been typed live.
+        live: String,
+        audio: Vec<f32>,
     }
 
     /// Feeds the sample through the app's path from the capture callback on:
     /// downmix, resampling to 16 kHz in 20 ms blocks and the dictation itself.
-    /// Returns the final transcript and the text that would have been typed live.
-    fn dictate_sample(model: &mut Nemotron) -> (String, String) {
+    fn dictate_sample(model: &mut SpeechModel) -> DictatedSample {
         let wav = read_wav(SAMPLE).expect("the sample is a valid WAV file");
         let mut resampler = LinearResampler::new(wav.sample_rate as f64, NEMOTRON_SAMPLE_RATE);
         let mut dictation = Dictation::new();
         let mut live = String::new();
 
-        dictation.start(model);
+        dictation.start(model, true);
         let block = wav.channels * wav.sample_rate as usize / 50;
         for samples in wav.samples.chunks(block) {
             let mono = downmix_to_mono(samples.iter().copied(), wav.channels);
@@ -482,19 +527,28 @@ mod tests {
         let finished = dictation.finish(model, 3, |text| live.push_str(text));
         assert!(finished.chunk_count > 0, "the sample is longer than one chunk");
         assert!(finished.ms_per_chunk.is_some());
-        (finished.transcript, live)
+        let audio = finished.audio.expect("the dictation kept its audio");
+        DictatedSample {
+            transcript: finished.transcript,
+            live,
+            audio,
+        }
     }
 
-    fn assert_recognized(transcript: &str, live: &str) {
-        let lowercase = transcript.to_lowercase();
+    fn assert_words(text: &str) {
+        let lowercase = text.to_lowercase();
         let words: Vec<&str> = lowercase
             .split(|character: char| !character.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .collect();
         for expected in SAMPLE_WORDS {
-            assert!(words.contains(&expected), "\"{expected}\" is missing in \"{transcript}\"");
+            assert!(words.contains(&expected), "\"{expected}\" is missing in \"{text}\"");
         }
-        assert_eq!(live.trim(), transcript.trim(), "live text and final transcript differ");
+    }
+
+    fn assert_recognized(dictated: &DictatedSample) {
+        assert_words(&dictated.transcript);
+        assert_eq!(dictated.live.trim(), dictated.transcript.trim(), "live text and final transcript differ");
     }
 
     #[test]
@@ -502,17 +556,14 @@ mod tests {
     fn english_model_recognizes_the_sample() {
         let _lock = MODEL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut model = load_test_model(ModelChoice::English);
-        assert_eq!(model.mode(), NemotronMode::EnglishOnly);
-        // The README and CHANGELOG describe the downloadable models with 560 ms chunks.
-        assert_eq!(chunk_duration_ms(&model), 560.0);
 
-        let (transcript, live) = dictate_sample(&mut model);
-        println!("English: {transcript}");
-        assert_recognized(&transcript, &live);
+        let dictated = dictate_sample(&mut model);
+        println!("Nemotron English: {}", dictated.transcript);
+        assert_recognized(&dictated);
+        assert!(model.refine(&dictated.audio).is_err(), "Nemotron cannot refine");
 
         // A second dictation starts from a clean state.
-        let (again, _) = dictate_sample(&mut model);
-        assert_eq!(again, transcript);
+        assert_eq!(dictate_sample(&mut model).transcript, dictated.transcript);
     }
 
     #[test]
@@ -520,15 +571,49 @@ mod tests {
     fn multilingual_model_recognizes_the_sample() {
         let _lock = MODEL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut model = load_test_model(ModelChoice::Multilingual);
-        assert_eq!(model.mode(), NemotronMode::Multilingual);
-        assert_eq!(chunk_duration_ms(&model), 560.0);
 
         for language in ["auto", "en"] {
             apply_language(&mut model, language).unwrap_or_else(|err| panic!("{err:#}"));
-            let (transcript, live) = dictate_sample(&mut model);
-            println!("Multilingual ({language}): {transcript}");
-            assert_recognized(&transcript, &live);
+            let dictated = dictate_sample(&mut model);
+            println!("Nemotron Multilingual ({language}): {}", dictated.transcript);
+            assert_recognized(&dictated);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the speech models, run with build-wsl.ps1 -Test -WithModels"]
+    fn unified_english_model_streams_and_refines_the_sample() {
+        let _lock = MODEL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut model = load_test_model(ModelChoice::UnifiedEnglish);
+        // The English model takes no language, which apply_language skips.
+        apply_language(&mut model, "de").unwrap_or_else(|err| panic!("{err:#}"));
+
+        let dictated = dictate_sample(&mut model);
+        println!("Unified English: {}", dictated.transcript);
+        assert_recognized(&dictated);
+        let refined = model.refine(&dictated.audio).unwrap_or_else(|err| panic!("{err:#}"));
+        println!("Unified English, refined: {refined}");
+        assert_words(&refined);
+
+        // Refining leaves no trace in the next dictation.
+        assert_eq!(dictate_sample(&mut model).transcript, dictated.transcript);
+    }
+
+    #[test]
+    #[ignore = "needs the speech models, run with build-wsl.ps1 -Test -WithModels"]
+    fn unified_multilingual_model_streams_and_refines_the_sample() {
+        let _lock = MODEL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut model = load_test_model(ModelChoice::UnifiedMultilingual);
+
+        // Japanese is not offered by Unified, so it falls back to Auto-detect.
+        for language in ["auto", "en", "ja-JP"] {
+            apply_language(&mut model, language).unwrap_or_else(|err| panic!("{err:#}"));
+            let dictated = dictate_sample(&mut model);
+            println!("Unified Multilingual ({language}): {}", dictated.transcript);
+            assert_recognized(&dictated);
+            let refined = model.refine(&dictated.audio).unwrap_or_else(|err| panic!("{err:#}"));
+            println!("Unified Multilingual ({language}), refined: {refined}");
+            assert_words(&refined);
         }
     }
 }
-

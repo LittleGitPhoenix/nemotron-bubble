@@ -1,6 +1,17 @@
-//! Speech model: finding, checking and loading Nemotron, GPU probing, languages and model switching.
+//! Speech models: finding, checking and loading Nemotron and Unified models, GPU
+//! probing, languages, model switching and the `SpeechModel` the engine talks to.
 
 use crate::*;
+
+/// Unified streaming: 560 ms chunks with 0.56 s of audio after each chunk and 2.8 s
+/// before it. The upstream default of 5.6 s before it was too slow on a mid-range
+/// CPU (single chunks took longer than their 560 ms), 2.8 s needed about 40 % less
+/// time at the same text quality (see the README).
+const UNIFIED_STREAMING: UnifiedStreamingConfig = UnifiedStreamingConfig {
+    left_context_secs: 2.8,
+    chunk_secs: 0.56,
+    right_context_secs: 0.56,
+};
 
 /// Switch the speech model: unload the current one (freeing its RAM) and, with
 /// preloading on, load the new one in the background right away.
@@ -8,6 +19,12 @@ pub(crate) fn select_model(app: &Arc<AppState>, choice: ModelChoice) {
     if app.recording.load(Ordering::SeqCst) {
         update_ui(app, |ui| {
             ui.status = "Stop dictation before switching models.".to_string();
+        });
+        return;
+    }
+    if model_arriving(&downloads_snapshot(app), choice) {
+        update_ui(app, |ui| {
+            ui.status = format!("Wait until {} is downloaded.", choice.label());
         });
         return;
     }
@@ -43,9 +60,9 @@ pub(crate) fn select_model(app: &Arc<AppState>, choice: ModelChoice) {
     let notice = selected_model_notice(&settings);
     update_ui(app, |ui| {
         ui.status = if settings.preload_model {
-            format!("Switching to {} model...", choice.label())
+            format!("Switching to {}...", choice.label())
         } else {
-            format!("{} model selected. Loads on first dictation.", choice.label())
+            format!("{} selected. Loads on first dictation.", choice.label())
         };
         if ui.model_notice.is_some() {
             ui.model_notice = notice;
@@ -89,15 +106,30 @@ pub(crate) fn select_compute(app: &Arc<AppState>, choice: ComputeChoice) {
     });
 }
 
-/// The language only matters for the multilingual model, so the Language
-/// controls are greyed out when the English model is selected. (Predefined may
-/// point at either model, so it keeps them enabled.)
-pub(crate) fn language_selectable(settings: &AppSettings) -> bool {
-    settings.model != ModelChoice::English
+/// What the selected model is. For Predefined it comes from the folder's files,
+/// None when no usable folder is set.
+pub(crate) fn selected_model_traits(settings: &AppSettings) -> Option<ModelTraits> {
+    settings
+        .model
+        .traits()
+        .or_else(|| predefined_model_traits(&settings.model_dir))
 }
 
-/// Set the spoken language for the multilingual model. Applied immediately to a
-/// loaded model (no reload) and saved for future loads.
+/// The language only matters for the multilingual models, so the Language
+/// controls exist only for them. A Predefined folder that cannot be read keeps
+/// them, the error shows up when it is loaded.
+pub(crate) fn language_selectable(settings: &AppSettings) -> bool {
+    selected_model_traits(settings).is_none_or(|traits| traits.multilingual)
+}
+
+/// Whether the selected model transcribes the whole dictation again on stop.
+pub(crate) fn refines_on_stop(settings: &AppSettings) -> bool {
+    settings.refine_on_stop && selected_model_traits(settings).is_some_and(ModelTraits::can_refine)
+}
+
+/// Set the spoken language of the multilingual models. Applied immediately to a
+/// loaded model (no reload) and saved for future loads. A model that does not
+/// offer it uses Auto-detect until another model is selected.
 pub(crate) fn select_language(app: &Arc<AppState>, code: &'static str) {
     if app.recording.load(Ordering::SeqCst) {
         update_ui(app, |ui| {
@@ -113,7 +145,7 @@ pub(crate) fn select_language(app: &Arc<AppState>, code: &'static str) {
         if !language_selectable(&settings) {
             drop(settings);
             update_ui(app, |ui| {
-                ui.status = "The language applies to the multilingual model only.".to_string();
+                ui.status = "The language applies to the multilingual models only.".to_string();
             });
             return;
         }
@@ -134,12 +166,12 @@ pub(crate) fn select_language(app: &Arc<AppState>, code: &'static str) {
 pub(crate) struct ModelErrorStatus {
     /// The status line under the window title.
     pub(crate) status: String,
-    /// The model state on the Model tab.
+    /// The model state on the Dictation tab.
     pub(crate) model_status: String,
 }
 
 /// Tell the user why the model did not load. A model that is simply not
-/// installed opens the Model tab with an annotation that explains what to do,
+/// installed opens the Dictation tab with an annotation that explains what to do,
 /// every other failure shows an error message with the details. Returns the
 /// matching texts for the window.
 pub(crate) fn report_model_error(app: &Arc<AppState>, err: &anyhow::Error) -> ModelErrorStatus {
@@ -151,7 +183,7 @@ pub(crate) fn report_model_error(app: &Arc<AppState>, err: &anyhow::Error) -> Mo
     }
 
     let message = format!("{err:#}");
-    log_error(&format!("Nemotron model failed to load: {message}"));
+    log_error(&format!("Speech model failed to load: {message}"));
     notify_user(
         "Nemotron Bubble: speech model failed to load",
         &format!(
@@ -168,7 +200,7 @@ pub(crate) fn report_model_error(app: &Arc<AppState>, err: &anyhow::Error) -> Mo
 }
 
 /// Why the selected speech model cannot be used, shown as an annotation over
-/// the Model tab of the application window.
+/// the Dictation tab of the application window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModelNotice {
     /// No speech model is installed at all, e.g. on the first start.
@@ -187,7 +219,7 @@ impl ModelNotice {
         let status = match self {
             ModelNotice::NoModel => "No speech model installed yet.".to_string(),
             ModelNotice::SelectedMissing { selected, .. } => {
-                format!("The {} model is not installed.", selected.label())
+                format!("{} is not installed.", selected.label())
             }
         };
         ModelErrorStatus {
@@ -208,9 +240,9 @@ pub(crate) fn model_notice_for(choice: ModelChoice) -> ModelNotice {
     }
 }
 
-/// The notice for the selected model, None when it can be used. Only English
-/// and Multilingual qualify, a Predefined folder is the user's own business and
-/// reports its problems as errors.
+/// The notice for the selected model, None when it can be used. Only the standard
+/// models qualify, a Predefined folder is the user's own business and reports its
+/// problems as errors.
 pub(crate) fn selected_model_notice(settings: &AppSettings) -> Option<ModelNotice> {
     settings.model.folder_name()?;
     if find_model_dir(settings.model, &settings.model_dir).is_ok() {
@@ -219,7 +251,7 @@ pub(crate) fn selected_model_notice(settings: &AppSettings) -> Option<ModelNotic
     Some(model_notice_for(settings.model))
 }
 
-/// Show `notice` over the Model tab and open the application window there. Safe
+/// Show `notice` over the Dictation tab and open the application window there. Safe
 /// to call from any thread, the window is opened by the UI thread.
 pub(crate) fn show_model_notice(app: &Arc<AppState>, notice: ModelNotice) {
     let status = notice.status();
@@ -252,9 +284,8 @@ pub(crate) fn installed_model_besides(choice: ModelChoice) -> Option<ModelChoice
         .find(|other| find_model_dir(*other, "").is_ok())
 }
 
-/// The files of a standard model (English or Multilingual) are in none of the
-/// searched folders. Kept as its own type so `report_model_error` can tell it
-/// apart from real load failures.
+/// The files of a standard model are in none of the searched folders. Kept as its
+/// own type so `report_model_error` can tell it apart from real load failures.
 #[derive(Debug)]
 pub(crate) struct ModelNotInstalled {
     pub(crate) choice: ModelChoice,
@@ -265,7 +296,7 @@ impl std::fmt::Display for ModelNotInstalled {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "The {} model is not installed. No Nemotron ONNX files in these folders:\n{}",
+            "{} is not installed. No model files in these folders:\n{}",
             self.choice.label(),
             self.searched
                 .iter()
@@ -287,25 +318,135 @@ pub(crate) fn ort_environment() -> Result<Environment> {
         .map_err(|err| anyhow!("failed to initialize ONNX Runtime: {err}"))
 }
 
-pub(crate) fn model_status_label(model: &Nemotron, language: &str, on_gpu: bool) -> String {
-    let model_part = match model.mode() {
-        NemotronMode::EnglishOnly => "Loaded: English".to_string(),
-        NemotronMode::Multilingual if normalize_language(language) == "auto" => {
-            "Loaded: Multilingual (detects language)".to_string()
-        }
-        NemotronMode::Multilingual => format!("Loaded: Multilingual ({})", language_label(language)),
-    };
-    format!("{model_part} · {}", if on_gpu { "GPU" } else { "CPU" })
+/// A loaded speech model of either family, with the operations a dictation needs.
+pub(crate) enum SpeechModel {
+    Nemotron(Nemotron),
+    Unified { model: ParakeetUnified, multilingual: bool },
 }
 
-/// Point the multilingual model at `language` (a LANGUAGES code; "auto" lets
-/// the model detect it). Takes effect from the next audio chunk, no reload needed.
-pub(crate) fn apply_language(model: &mut Nemotron, language: &str) -> Result<()> {
-    let code = normalize_language(language);
-    model
-        .set_target_lang(code)
-        .map_err(|err| anyhow!("failed to set language '{code}': {err}"))?;
-    log_info(&format!("Multilingual language: {} ({code})", language_label(code)));
+impl SpeechModel {
+    pub(crate) fn traits(&self) -> ModelTraits {
+        match self {
+            SpeechModel::Nemotron(model) => ModelTraits {
+                family: ModelFamily::Nemotron,
+                multilingual: model.mode() == NemotronMode::Multilingual,
+            },
+            SpeechModel::Unified { multilingual, .. } => ModelTraits {
+                family: ModelFamily::Unified,
+                multilingual: *multilingual,
+            },
+        }
+    }
+
+    /// Samples per streaming chunk at 16 kHz, e.g. 8960 for 560 ms.
+    pub(crate) fn chunk_samples(&self) -> usize {
+        match self {
+            SpeechModel::Nemotron(model) => model.chunk_samples(),
+            SpeechModel::Unified { model, .. } => model.streaming_config().chunk_samples(),
+        }
+    }
+
+    /// Forget the previous dictation.
+    pub(crate) fn reset(&mut self) {
+        match self {
+            SpeechModel::Nemotron(model) => model.reset(),
+            SpeechModel::Unified { model, .. } => model.reset(),
+        }
+    }
+
+    /// Transcribe the next chunk and return the text it added.
+    pub(crate) fn transcribe_chunk(&mut self, chunk: &[f32]) -> Result<String> {
+        match self {
+            SpeechModel::Nemotron(model) => model.transcribe_chunk(chunk),
+            SpeechModel::Unified { model, .. } => model.transcribe_chunk(chunk),
+        }
+        .map_err(|err| anyhow!("{err}"))
+    }
+
+    /// The end of the stream: `rest` (less than a chunk), then whatever the model
+    /// still holds back. Nemotron gets the rest padded with silence and
+    /// `flush_passes` chunks of silence, Unified flushes its buffer. `on_text`
+    /// receives the text this adds. Errors are ignored, because the text
+    /// recognized so far is still worth keeping.
+    pub(crate) fn finish_stream(&mut self, rest: &[f32], flush_passes: usize, mut on_text: impl FnMut(&str)) {
+        let mut emit = |result: Result<String, parakeet_rs::Error>| {
+            if let Ok(text) = result {
+                if !text.is_empty() {
+                    on_text(&text);
+                }
+            }
+        };
+        match self {
+            SpeechModel::Nemotron(model) => {
+                let chunk_size = model.chunk_samples();
+                if !rest.is_empty() {
+                    let mut padded = rest.to_vec();
+                    padded.resize(chunk_size, 0.0);
+                    emit(model.transcribe_chunk(&padded));
+                }
+                let silence = vec![0.0; chunk_size];
+                for _ in 0..flush_passes {
+                    emit(model.transcribe_chunk(&silence));
+                }
+            }
+            SpeechModel::Unified { model, .. } => {
+                if !rest.is_empty() {
+                    emit(model.transcribe_chunk(rest));
+                }
+                emit(model.flush());
+            }
+        }
+    }
+
+    /// Everything the stream recognized since the last reset.
+    pub(crate) fn transcript(&self) -> String {
+        match self {
+            SpeechModel::Nemotron(model) => model.get_transcript(),
+            SpeechModel::Unified { model, .. } => model.get_transcript(),
+        }
+    }
+
+    /// Transcribe a whole recording (16 kHz mono) in one pass. Only Unified models
+    /// can, see `ModelTraits::can_refine`.
+    pub(crate) fn refine(&mut self, audio: &[f32]) -> Result<String> {
+        match self {
+            SpeechModel::Nemotron(_) => Err(anyhow!("Nemotron models cannot refine")),
+            SpeechModel::Unified { model, .. } => model
+                .transcribe_samples(audio.to_vec(), NEMOTRON_SAMPLE_RATE as u32, 1, None)
+                .map(|result| result.text)
+                .map_err(|err| anyhow!("{err}")),
+        }
+    }
+}
+
+/// The state line below the Speech model heading, e.g. "Loaded, German · CPU". The
+/// model's name is not in it, the highlighted row of the model list shows it.
+pub(crate) fn model_status_label(model: &SpeechModel, language: &str, on_gpu: bool) -> String {
+    let traits = model.traits();
+    let device = if on_gpu { "GPU" } else { "CPU" };
+    if traits.multilingual {
+        let code = model_language(traits.family, language);
+        format!("Loaded, {} · {device}", language_label(code))
+    } else {
+        format!("Loaded · {device}")
+    }
+}
+
+/// Point a multilingual model at the saved `language` (a LANGUAGES code). A language
+/// the model does not offer becomes "auto". Takes effect from the next audio chunk,
+/// no reload needed. English models ignore it.
+pub(crate) fn apply_language(model: &mut SpeechModel, language: &str) -> Result<()> {
+    let traits = model.traits();
+    if !traits.multilingual {
+        return Ok(());
+    }
+    let code = model_language(traits.family, language);
+    match model {
+        SpeechModel::Nemotron(model) => model.set_target_lang(code),
+        SpeechModel::Unified { model, .. } => model.set_target_lang(code),
+    }
+    .map_err(|err| anyhow!("failed to set language '{code}': {err}"))?;
+    log_info(&format!("{} language: {} ({code})", traits.label(), language_label(code)));
     Ok(())
 }
 
@@ -323,7 +464,8 @@ pub(crate) fn probe_directml(environment: &Environment) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn load_with_device(model_dir: &std::path::Path, on_gpu: bool) -> Result<Nemotron> {
+/// Load the model in `model_dir`, a model of `family`, on the GPU or the CPU.
+pub(crate) fn load_with_device(model_dir: &Path, family: ModelFamily, on_gpu: bool) -> Result<SpeechModel> {
     let mut exec_config = ExecutionConfig::new().with_environment(ort_environment()?);
     if on_gpu {
         // DirectML requires memory patterns off and sequential execution.
@@ -335,27 +477,48 @@ pub(crate) fn load_with_device(model_dir: &std::path::Path, on_gpu: bool) -> Res
                     .with_parallel_execution(false)?)
             });
     }
-    Nemotron::from_pretrained(model_dir, Some(exec_config))
-        .map_err(|err| anyhow!("failed to load {}: {err}", model_dir.display()))
+    let failed = |err: parakeet_rs::Error| anyhow!("failed to load {}: {err}", model_dir.display());
+    Ok(match family {
+        ModelFamily::Nemotron => SpeechModel::Nemotron(Nemotron::from_pretrained(model_dir, Some(exec_config)).map_err(failed)?),
+        ModelFamily::Unified => {
+            let mut model = ParakeetUnified::from_pretrained_with_streaming_config(model_dir, Some(exec_config), UNIFIED_STREAMING)
+                .map_err(failed)?;
+            // Only the multilingual model accepts a language. "auto" is its default
+            // anyway, and the saved language is applied right after loading.
+            let multilingual = model.set_target_lang("auto").is_ok();
+            SpeechModel::Unified { model, multilingual }
+        }
+    })
 }
 
 /// A loaded model plus where it came from and where it runs.
 pub(crate) struct LoadedModel {
-    pub(crate) model: Nemotron,
+    pub(crate) model: SpeechModel,
     pub(crate) dir: PathBuf,
     pub(crate) on_gpu: bool,
 }
 
-pub(crate) fn load_nemotron(settings: &AppSettings) -> Result<LoadedModel> {
+/// Load the selected speech model with the selected processing and language.
+pub(crate) fn load_speech_model(settings: &AppSettings) -> Result<LoadedModel> {
     let choice = settings.model;
     let model_dir = find_model_dir(choice, &settings.model_dir)?;
     log_info(&format!(
-        "Loading Nemotron ({} selected, processing: {}) from {}",
+        "Loading {} (processing: {}) from {}",
         choice.label(),
         settings.compute.label(),
         model_dir.display()
     ));
     check_model_files(&model_dir)?;
+    // The files decide, so a folder with another model than its name says still loads.
+    let traits = detect_model_traits(&model_dir)?;
+    if choice.traits().is_some_and(|expected| expected != traits) {
+        log_error(&format!(
+            "{} was selected, but {} contains {}.",
+            choice.label(),
+            model_dir.display(),
+            traits.label()
+        ));
+    }
 
     let started = Instant::now();
     let gpu_usable = match settings.compute {
@@ -377,39 +540,22 @@ pub(crate) fn load_nemotron(settings: &AppSettings) -> Result<LoadedModel> {
             }
         },
     };
-    let (mut model, on_gpu) = match load_with_device(&model_dir, gpu_usable) {
+    let (mut model, on_gpu) = match load_with_device(&model_dir, traits.family, gpu_usable) {
         Ok(model) => (model, gpu_usable),
         Err(err) if gpu_usable && settings.compute == ComputeChoice::Auto => {
             log_error(&format!("Loading on the GPU failed, retrying on the CPU: {err:#}"));
-            (load_with_device(&model_dir, false)?, false)
+            (load_with_device(&model_dir, traits.family, false)?, false)
         }
         Err(err) => return Err(err),
     };
 
-    let mode = match model.mode() {
-        NemotronMode::EnglishOnly => "English-only",
-        NemotronMode::Multilingual => "Multilingual",
-    };
-    if model.mode() == NemotronMode::Multilingual {
-        apply_language(&mut model, &settings.language)?;
-    }
+    apply_language(&mut model, &settings.language)?;
     log_info(&format!(
-        "Nemotron loaded ({mode}, on the {}) in {:.1}s",
+        "{} loaded (on the {}) in {:.1}s",
+        traits.label(),
         if on_gpu { "GPU via DirectML" } else { "CPU" },
         started.elapsed().as_secs_f32()
     ));
-    let mismatch = matches!(
-        (choice, model.mode()),
-        (ModelChoice::English, NemotronMode::Multilingual)
-            | (ModelChoice::Multilingual, NemotronMode::EnglishOnly)
-    );
-    if mismatch {
-        log_error(&format!(
-            "{} was selected, but {} contains the {mode} model.",
-            choice.label(),
-            model_dir.display()
-        ));
-    }
 
     Ok(LoadedModel {
         model,
@@ -419,9 +565,9 @@ pub(crate) fn load_nemotron(settings: &AppSettings) -> Result<LoadedModel> {
 }
 
 /// Catch the most common broken-download cases (missing weights file, or a file
-/// left truncated by an interrupted download — the script skips files that
-/// already exist) with a readable message instead of an opaque ONNX error.
-pub(crate) fn check_model_files(model_dir: &std::path::Path) -> Result<()> {
+/// left truncated by an interrupted download) with a readable message instead of
+/// an opaque ONNX error.
+pub(crate) fn check_model_files(model_dir: &Path) -> Result<()> {
     const MIN_SIZES: &[(&str, u64)] = &[
         ("encoder.onnx", 1_000_000),
         ("encoder.onnx.data", 2_000_000_000),
@@ -436,7 +582,7 @@ pub(crate) fn check_model_files(model_dir: &std::path::Path) -> Result<()> {
                 log_info(&format!("  {name}: {} bytes", meta.len()));
                 if meta.len() < *min {
                     problems.push(format!(
-                        "{name} is only {} bytes — the download looks incomplete",
+                        "{name} is only {} bytes, the download looks incomplete",
                         meta.len()
                     ));
                 }
@@ -448,11 +594,43 @@ pub(crate) fn check_model_files(model_dir: &std::path::Path) -> Result<()> {
         Ok(())
     } else {
         Err(anyhow!(
-            "Model files in {} are not usable:\n  - {}\nDownload the model again on the Model tab of the application window.",
+            "Model files in {} are not usable:\n  - {}\nDownload the model again on the Dictation tab of the application window.",
             model_dir.display(),
             problems.join("\n  - ")
         ))
     }
+}
+
+/// Tell the model in `model_dir` from its `encoder.onnx` (a few MB, the weights are
+/// in `encoder.onnx.data`): Nemotron's encoder takes `processed_signal`, Unified's
+/// takes `audio_signal`, and the multilingual models of both have a `prompt_index`.
+pub(crate) fn detect_model_traits(model_dir: &Path) -> Result<ModelTraits> {
+    let path = model_dir.join("encoder.onnx");
+    let bytes = fs::read(&path).map_err(|err| anyhow!("cannot read {}: {err}", path.display()))?;
+    let contains = |name: &[u8]| bytes.windows(name.len()).any(|window| window == name);
+    let family = if contains(b"audio_signal") {
+        ModelFamily::Unified
+    } else if contains(b"processed_signal") {
+        ModelFamily::Nemotron
+    } else {
+        bail!("{} is neither a Nemotron nor a Unified model", path.display());
+    };
+    Ok(ModelTraits {
+        family,
+        multilingual: contains(b"prompt_index"),
+    })
+}
+
+/// What the Predefined folder holds, read once: the folders are fixed while the
+/// app runs (see `model_choice_available`). None when no usable folder is set.
+pub(crate) fn predefined_model_traits(configured_dir: &str) -> Option<ModelTraits> {
+    static TRAITS: OnceCell<Option<ModelTraits>> = OnceCell::new();
+    *TRAITS.get_or_init(|| {
+        let dir = find_model_dir(ModelChoice::Predefined, configured_dir).ok()?;
+        detect_model_traits(&dir)
+            .inspect_err(|err| log_error(&format!("{err:#}")))
+            .ok()
+    })
 }
 
 /// The Predefined folders, in priority order: NEMOTRON_MODEL_DIR, then
@@ -479,23 +657,23 @@ pub(crate) fn model_choice_available(settings: &AppSettings, choice: ModelChoice
 }
 
 /// The model choice for a first start (or an unknown saved value): Predefined
-/// when a predefined folder is set, otherwise the installed model (English
-/// first). Falls back to English, whose error message then explains the download.
+/// when a predefined folder is set, otherwise the first installed model in list
+/// order. Falls back to Nemotron English, whose error message then explains the download.
 pub(crate) fn detect_model_choice(configured_dir: &str) -> ModelChoice {
     let choice = if !predefined_model_dirs(configured_dir).is_empty() {
         ModelChoice::Predefined
-    } else if find_model_dir(ModelChoice::English, configured_dir).is_ok() {
-        ModelChoice::English
-    } else if find_model_dir(ModelChoice::Multilingual, configured_dir).is_ok() {
-        ModelChoice::Multilingual
     } else {
-        ModelChoice::English
+        ModelChoice::ALL
+            .into_iter()
+            .filter(|choice| choice.folder_name().is_some())
+            .find(|choice| find_model_dir(*choice, configured_dir).is_ok())
+            .unwrap_or(ModelChoice::English)
     };
     log_info(&format!("No speech model chosen yet; selected {}", choice.label()));
     choice
 }
 
-pub(crate) fn has_model_files(dir: &std::path::Path) -> bool {
+pub(crate) fn has_model_files(dir: &Path) -> bool {
     dir.join("encoder.onnx").exists()
         && dir.join("decoder_joint.onnx").exists()
         && dir.join("tokenizer.model").exists()
@@ -508,13 +686,13 @@ pub(crate) fn find_model_dir(choice: ModelChoice, configured_dir: &str) -> Resul
         if dirs.is_empty() {
             return Err(anyhow!(
                 "No predefined model folder is set.\n\nSet the NEMOTRON_MODEL_DIR environment \
-                 variable or \"model_dir\" in {}, or choose English or Multilingual in the settings.",
+                 variable or \"model_dir\" in {}, or choose another model on the Dictation tab.",
                 settings_path().display()
             ));
         }
         return dirs.iter().find(|dir| has_model_files(dir)).cloned().ok_or_else(|| {
             anyhow!(
-                "The predefined model folder does not contain the Nemotron ONNX files:\n{}",
+                "The predefined model folder does not contain the ONNX files of a speech model:\n{}",
                 dirs.iter()
                     .map(|p| format!("  - {}", p.display()))
                     .collect::<Vec<_>>()
@@ -530,7 +708,7 @@ pub(crate) fn find_model_dir(choice: ModelChoice, configured_dir: &str) -> Resul
     }
     // Walk up from the executable so the model is found no matter the working
     // directory. This matters for "Start with Windows", where Windows launches us
-    // with the working directory set to System32 — and for the cargo layout, where
+    // with the working directory set to System32, and for the cargo layout, where
     // the exe sits in target\release\ but the model is in the project root.
     if let Ok(exe) = env::current_exe() {
         let mut dir = exe.parent();
@@ -557,7 +735,6 @@ pub(crate) fn find_model_dir(choice: ModelChoice, configured_dir: &str) -> Resul
     }))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,7 +756,7 @@ mod tests {
             selected: ModelChoice::Multilingual,
             installed: ModelChoice::English,
         };
-        assert_eq!(notice.status().status, "The Multilingual model is not installed.");
+        assert_eq!(notice.status().status, "Nemotron Multilingual is not installed.");
         assert_eq!(ModelNotice::NoModel.status().model_status, "Not installed.");
     }
 
@@ -590,5 +767,20 @@ mod tests {
             ..AppSettings::default()
         };
         assert_eq!(selected_model_notice(&settings), None);
+    }
+
+    #[test]
+    fn model_traits_come_from_the_encoder_inputs() {
+        let folder = TestDir::new("model-traits");
+        let detect = |bytes: &[u8]| {
+            fs::write(folder.path().join("encoder.onnx"), bytes).unwrap();
+            detect_model_traits(folder.path())
+        };
+        let traits = |family, multilingual| ModelTraits { family, multilingual };
+        assert_eq!(detect(b"..processed_signal..").unwrap(), traits(ModelFamily::Nemotron, false));
+        assert_eq!(detect(b"processed_signal prompt_index").unwrap(), traits(ModelFamily::Nemotron, true));
+        assert_eq!(detect(b"..audio_signal..").unwrap(), traits(ModelFamily::Unified, false));
+        assert_eq!(detect(b"audio_signal..prompt_index").unwrap(), traits(ModelFamily::Unified, true));
+        assert!(detect(b"something else").is_err());
     }
 }

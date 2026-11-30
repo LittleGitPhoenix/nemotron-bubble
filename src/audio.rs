@@ -483,6 +483,49 @@ impl LinearResampler {
     }
 }
 
+/// Encodes mono samples in -1.0..1.0 as a 16-bit PCM WAV file (the format `read_wav` reads).
+pub(crate) fn encode_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_size = (samples.len() * 2) as u32;
+    let mut bytes = Vec::with_capacity(44 + data_size as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_size).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes()); // size of the fmt chunk
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // bytes per second
+    bytes.extend_from_slice(&2u16.to_le_bytes()); // bytes per frame
+    bytes.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_size.to_le_bytes());
+    for sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+/// Saves the audio of a dictation for the developer setting `record_audio`: the 16 kHz
+/// samples the model received as `recordings\<date>_<time>.wav`, and the transcript
+/// next to it as `.txt`, so a correct reference only needs editing. Local files only.
+pub(crate) fn save_dictation_audio(samples: &[f32], transcript: &str) {
+    let dir = recordings_dir();
+    let name = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let wav = dir.join(format!("{name}.wav"));
+    let result = fs::create_dir_all(&dir)
+        .and_then(|_| fs::write(&wav, encode_wav(samples, NEMOTRON_SAMPLE_RATE as u32)))
+        .and_then(|_| fs::write(dir.join(format!("{name}.txt")), transcript.trim()));
+    match result {
+        Ok(()) => log_info(&format!(
+            "Saved the dictation audio ({:.1} s) to {}",
+            samples.len() as f64 / NEMOTRON_SAMPLE_RATE,
+            wav.display()
+        )),
+        Err(err) => log_error(&format!("Could not save the dictation audio to {}: {err}", wav.display())),
+    }
+}
+
 /// Audio from a WAV file: interleaved samples in -1.0..1.0.
 #[cfg(test)]
 pub(crate) struct WavAudio {
@@ -572,6 +615,18 @@ mod tests {
         let wav = read_wav(&wav_file(2, 24_000, &[0, 16_384, -32_768, 32_767])).unwrap();
         assert_eq!((wav.channels, wav.sample_rate), (2, 24_000));
         assert_eq!(wav.samples, [0.0, 0.5, -1.0, 32_767.0 / 32_768.0]);
+    }
+
+    #[test]
+    fn encoded_wav_reads_back() {
+        let samples = [0.0, 0.5, -0.5, 1.0, -1.0, 2.0];
+        let wav = read_wav(&encode_wav(&samples, 16_000)).unwrap();
+        assert_eq!((wav.channels, wav.sample_rate), (1, 16_000));
+        assert_eq!(wav.samples.len(), samples.len());
+        // Out of range values are clipped. 16 bits round by at most half a step.
+        for (read, written) in wav.samples.iter().zip(samples) {
+            assert!((read - written.clamp(-1.0, 1.0)).abs() < 1.0 / 32_000.0, "{read} != {written}");
+        }
     }
 
     #[test]

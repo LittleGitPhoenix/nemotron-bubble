@@ -1,46 +1,52 @@
 //! The application window: frame (header, tab bar, card, version), placement and the
 //! dispatch of painting and clicks to the active tab.
 
+mod dictation_tab;
 mod history_tab;
 mod model_notice;
-mod model_tab;
 mod settings_tab;
 mod update_panel;
 mod widgets;
 
+pub(crate) use dictation_tab::*;
 pub(crate) use history_tab::*;
 pub(crate) use model_notice::*;
-pub(crate) use model_tab::*;
 pub(crate) use settings_tab::*;
 pub(crate) use update_panel::*;
 pub(crate) use widgets::*;
 
+use std::cell::Cell;
+
 use crate::*;
 
-// Application window: header, a tab bar (History | Model | Settings) and one card
+// Application window: header, a tab bar (History | Dictation | Settings) and one card
 // that shows the active tab. The width fits one column of settings rows.
-pub(crate) const WINDOW_WIDTH: i32 = 392;
-pub(crate) const WINDOW_HEIGHT: i32 = 816;
-// Space below the card; holds the version label at the bottom right.
-pub(crate) const WINDOW_FOOTER_H: i32 = 36;
+pub(crate) const WINDOW_WIDTH: i32 = 404;
+pub(crate) const WINDOW_HEIGHT: i32 = 822;
+// Space below the card. It holds the version label at the bottom right and leaves room
+// below it for the window border of themes that have one.
+pub(crate) const WINDOW_FOOTER_H: i32 = 42;
+// The radius of the window's rounded corners.
+pub(crate) const WINDOW_CORNER_RADIUS: f32 = 9.0;
 pub(crate) const WINDOW_CARD_LEFT: i32 = 20;
 pub(crate) const WINDOW_CARD_TOP: i32 = 118;
-// Content area inside the card.
+// Content area inside the card. The right padding is wider than the left one, because it
+// also holds the scrollbar (SCROLLBAR_X).
 pub(crate) const WINDOW_INNER_LEFT: i32 = 40;
-pub(crate) const WINDOW_INNER_RIGHT: i32 = WINDOW_WIDTH - 40;
+pub(crate) const WINDOW_INNER_RIGHT: i32 = WINDOW_WIDTH - 52;
 pub(crate) const TAB_BAR_TOP: i32 = 78;
 pub(crate) const TAB_BAR_BOTTOM: i32 = 108;
-pub(crate) const TAB_LABELS: [&str; 3] = ["History", "Model", "Settings"];
+pub(crate) const TAB_LABELS: [&str; 3] = ["History", "Dictation", "Settings"];
 pub(crate) const TAB_HISTORY: usize = 0;
+// The Dictation tab. It was the Model tab before it also held the output and recording settings.
 pub(crate) const TAB_MODEL: usize = 1;
 pub(crate) const TAB_SETTINGS: usize = 2;
 // Windows icon-font glyphs (Segoe MDL2 Assets / Segoe Fluent Icons).
 pub(crate) const GLYPH_CLOSE: &str = "\u{E8BB}";
 pub(crate) const SETTINGS_TOGGLE_STARTUP: usize = 2001;
 pub(crate) const SETTINGS_TOGGLE_PRELOAD: usize = 2002;
-pub(crate) const SETTINGS_TOGGLE_LIVE_TYPE: usize = 2003;
-pub(crate) const SETTINGS_TOGGLE_FINAL_CLIPBOARD: usize = 2004;
-pub(crate) const SETTINGS_TOGGLE_FINAL_PASTE: usize = 2005;
+pub(crate) const SETTINGS_TOGGLE_REFINE: usize = 2003;
+pub(crate) const SETTINGS_TOGGLE_ALSO_COPY: usize = 2004;
 pub(crate) const SETTINGS_TOGGLE_SOUNDS: usize = 2006;
 pub(crate) const SETTINGS_TOGGLE_WAVEFORM: usize = 2007;
 pub(crate) const SETTINGS_TOGGLE_BUBBLE_CLICK_WINDOW: usize = 2008;
@@ -85,27 +91,21 @@ pub(crate) fn setting_rows(settings: &AppSettings) -> Vec<SettingRow> {
         },
         SettingRow {
             id: SETTINGS_TOGGLE_PRELOAD,
-            title: "Preload Nemotron",
+            title: "Preload the model",
             detail: "Use RAM so the first dictation starts faster.",
             enabled: settings.preload_model,
         },
         SettingRow {
-            id: SETTINGS_TOGGLE_LIVE_TYPE,
-            title: "Type live into cursor",
-            detail: "As you speak. Text fields only.",
-            enabled: settings.live_type_into_cursor,
+            id: SETTINGS_TOGGLE_REFINE,
+            title: "Refine on stop",
+            detail: "Transcribe again on stop. More accurate.",
+            enabled: settings.refine_on_stop,
         },
         SettingRow {
-            id: SETTINGS_TOGGLE_FINAL_CLIPBOARD,
-            title: "Copy final to clipboard",
-            detail: "Copy the full transcript once on stop.",
-            enabled: settings.copy_final_to_clipboard,
-        },
-        SettingRow {
-            id: SETTINGS_TOGGLE_FINAL_PASTE,
-            title: "Paste final on stop",
-            detail: "Off by default to avoid duplicates.",
-            enabled: settings.paste_final_on_stop,
+            id: SETTINGS_TOGGLE_ALSO_COPY,
+            title: "Also copy to clipboard",
+            detail: "Copy the whole text once when you stop.",
+            enabled: settings.also_copy_to_clipboard,
         },
         SettingRow {
             id: SETTINGS_TOGGLE_SOUNDS,
@@ -180,6 +180,7 @@ pub(crate) unsafe fn paint_application_window(hwnd: HWND) {
             scroll: settings_tab_scroll(app),
             microphone_in_use: open_microphone_name(),
         };
+        let dictation_scroll = dictation_tab_scroll(app);
         let downloads = downloads_snapshot(app);
         let update = update_view(app);
         let layout = render_application_window(
@@ -189,6 +190,7 @@ pub(crate) unsafe fn paint_application_window(hwnd: HWND) {
             &model_status,
             &view,
             &settings_view,
+            dictation_scroll,
             &downloads,
             model_notice,
             &update,
@@ -272,7 +274,8 @@ pub(crate) unsafe fn place_application_window(hwnd: HWND, origin: WindowOrigin) 
 }
 
 pub(crate) unsafe fn apply_application_window_rounding(hwnd: HWND) {
-    let region = CreateRoundRectRgn(0, 0, WINDOW_WIDTH + 1, WINDOW_HEIGHT + 1, 18, 18);
+    let corner_diameter = (WINDOW_CORNER_RADIUS * 2.0) as i32;
+    let region = CreateRoundRectRgn(0, 0, WINDOW_WIDTH + 1, WINDOW_HEIGHT + 1, corner_diameter, corner_diameter);
     if region != null_mut() {
         SetWindowRgn(hwnd, region, 1);
     }
@@ -343,25 +346,15 @@ pub(crate) fn settings_tab_rect(tab: usize) -> RectI {
     }
 }
 
-/// The row of a toggle setting: Preload sits on the Model tab, all others on
-/// the Settings tab below the shortcut row.
+/// The row of a switch on the Settings tab: the switches below the microphone, and
+/// the automatic update check. The Dictation tab places its own, see `dictation_layout`.
 pub(crate) fn toggle_rect(id: usize) -> RectI {
-    let top = if id == SETTINGS_TOGGLE_PRELOAD {
-        PRELOAD_ROW_TOP
-    } else if id == SETTINGS_TOGGLE_AUTO_UPDATE {
+    let top = if id == SETTINGS_TOGGLE_AUTO_UPDATE {
         AUTO_UPDATE_ROW_TOP
     } else {
-        let index = SETTINGS_TAB_TOGGLES.iter().position(|t| *t == id).unwrap_or(0);
-        // The auto-stop row takes one place in the list of switches.
-        let row = if index >= AUTO_STOP_ROW_INDEX { index + 1 } else { index };
-        settings_row_top(row)
+        settings_row_top(SETTINGS_TAB_TOGGLES.iter().position(|t| *t == id).unwrap_or(0))
     };
-    RectI {
-        left: 32,
-        top,
-        right: WINDOW_WIDTH - 36,
-        bottom: top + 44,
-    }
+    option_row_rect(top)
 }
 
 /// Switch the application window to `tab`.
@@ -375,6 +368,118 @@ pub(crate) fn set_settings_tab(app: &Arc<AppState>, tab: usize) {
     }
 }
 
+
+/// A press on the scrollbar, held until the button is released. `grab_offset` is the
+/// distance from the thumb's top to the press when the thumb was grabbed, and None when
+/// the press paged the track instead.
+#[derive(Clone, Copy)]
+struct ScrollbarPress {
+    grab_offset: Option<f32>,
+}
+
+thread_local! {
+    // Only the UI thread handles mouse messages.
+    static SCROLLBAR_PRESS: Cell<Option<ScrollbarPress>> = const { Cell::new(None) };
+}
+
+/// The scrollbar of the active tab, or None when the tab does not scroll or an overlay
+/// (update panel, model notice) covers the card.
+fn active_scrollbar(app: &Arc<AppState>, tab: usize) -> Option<Scrollbar> {
+    let update = update_view(app);
+    if update.state.panel_open && update.state.available.is_some() {
+        return None;
+    }
+    let bar = match tab {
+        TAB_HISTORY => {
+            let content_h = app.history_content_h.load(Ordering::SeqCst);
+            let max = (content_h - (HISTORY_LIST_BOTTOM - HISTORY_LIST_TOP)).max(0);
+            history_scrollbar(content_h, app.history_scroll.load(Ordering::SeqCst).clamp(0, max))
+        }
+        TAB_MODEL => {
+            if lock_ui(app).model_notice.is_some() {
+                return None;
+            }
+            dictation_scrollbar(&settings_snapshot(app), dictation_tab_scroll(app))
+        }
+        _ => settings_scrollbar(settings_tab_scroll(app)),
+    };
+    bar.visible().then_some(bar)
+}
+
+/// Scroll the active tab by `delta` pixels.
+pub(crate) fn scroll_active_tab(app: &Arc<AppState>, delta: i32) {
+    match app.settings_tab.load(Ordering::SeqCst) {
+        TAB_HISTORY => scroll_history(app, delta),
+        TAB_MODEL => scroll_dictation_tab(app, delta),
+        _ => scroll_settings_tab(app, delta),
+    }
+}
+
+/// A button press at `x`, `y` in the application window. A press on the thumb starts
+/// dragging it, a press on the track beside it scrolls by one view toward the press.
+/// Returns true when the press hit the scrollbar.
+pub(crate) fn begin_scrollbar_press(hwnd: HWND, x: i32, y: i32) -> bool {
+    let Some(app) = APP.get() else {
+        return false;
+    };
+    let Some(bar) = active_scrollbar(app, app.settings_tab.load(Ordering::SeqCst)) else {
+        return false;
+    };
+    if !bar.track_rect().contains(x, y) {
+        return false;
+    }
+    let (thumb_top, thumb_h) = bar.thumb();
+    let y = y as f32;
+    let grab_offset = if y < thumb_top {
+        scroll_active_tab(app, -bar.view_h);
+        None
+    } else if y > thumb_top + thumb_h {
+        scroll_active_tab(app, bar.view_h);
+        None
+    } else {
+        Some(y - thumb_top)
+    };
+    // The capture keeps the moves and the release coming while the cursor is outside.
+    unsafe {
+        SetCapture(hwnd);
+    }
+    SCROLLBAR_PRESS.with(|press| press.set(Some(ScrollbarPress { grab_offset })));
+    true
+}
+
+/// A mouse move to window `y` while the button is held. Moves a grabbed thumb along.
+/// Returns true while a scrollbar press is held.
+pub(crate) fn continue_scrollbar_press(y: i32) -> bool {
+    let Some(press) = SCROLLBAR_PRESS.with(Cell::get) else {
+        return false;
+    };
+    let Some(app) = APP.get() else {
+        return true;
+    };
+    if let Some(grab_offset) = press.grab_offset {
+        if let Some(bar) = active_scrollbar(app, app.settings_tab.load(Ordering::SeqCst)) {
+            let target = bar.scroll_for_thumb_top(y as f32 - grab_offset);
+            scroll_active_tab(app, target - bar.scroll);
+        }
+    }
+    true
+}
+
+/// The button release. Returns true when it ended a scrollbar press, which is no click.
+pub(crate) fn end_scrollbar_press() -> bool {
+    let Some(_) = SCROLLBAR_PRESS.with(Cell::take) else {
+        return false;
+    };
+    unsafe {
+        ReleaseCapture();
+    }
+    true
+}
+
+/// The window lost the mouse capture (e.g. to a popup), so the press is over.
+pub(crate) fn cancel_scrollbar_press() {
+    SCROLLBAR_PRESS.with(|press| press.set(None));
+}
 
 pub(crate) fn handle_application_window_click(x: i32, y: i32) {
     let Some(app) = APP.get() else {
@@ -422,7 +527,7 @@ pub(crate) fn handle_application_window_click(x: i32, y: i32) {
         TAB_HISTORY => handle_history_tab_click(app, x, y),
         TAB_MODEL => {
             if !handle_model_notice_click(app, x, y) {
-                handle_model_tab_click(app, x, y);
+                handle_dictation_tab_click(app, x, y);
             }
         }
         _ => handle_settings_tab_click(app, x, y),
@@ -448,6 +553,7 @@ pub(crate) unsafe fn render_application_window(
     model_status: &str,
     history: &HistoryView,
     settings_view: &SettingsTabView,
+    dictation_scroll: i32,
     downloads: &[ModelDownloadState],
     model_notice: Option<ModelNotice>,
     update: &UpdateView,
@@ -473,32 +579,46 @@ pub(crate) unsafe fn render_application_window(
         _ => None,
     };
 
+    let colors = theme();
     // -------- pass 1: anti-aliased shapes straight into the pixel buffer --------
     {
         let buf = canvas.pixels();
-        fill_round_rect(buf, cw, ch, 0.0, 0.0, cw as f32, ch as f32, 0.0, (25, 27, 33), (16, 17, 21), 1.0);
-        fill_round_rect(buf, cw, ch, 28.0, 26.0, 4.0, 32.0, 2.0, (110, 162, 255), (84, 138, 250), 1.0);
+        let (background_top, background_bottom) = colors.window_background;
+        let (accent_top, accent_bottom) = colors.accent;
+        fill_round_rect(buf, cw, ch, 0.0, 0.0, cw as f32, ch as f32, 0.0, background_top, background_bottom, 1.0);
+        fill_round_rect(buf, cw, ch, 28.0, 26.0, 4.0, 32.0, 2.0, accent_top, accent_bottom, 1.0);
 
         // tab bar: thin baseline, accent underline below the active tab
         let base_y = TAB_BAR_BOTTOM as f32;
-        fill_round_rect(buf, cw, ch, card_left, base_y - 1.0, card_w, 1.0, 0.0, (44, 48, 58), (44, 48, 58), 1.0);
+        fill_round_rect(buf, cw, ch, card_left, base_y - 1.0, card_w, 1.0, 0.0, colors.line, colors.line, 1.0);
         let active = settings_tab_rect(tab);
         let underline_w = 56.0;
         let underline_x = (active.left + active.right) as f32 / 2.0 - underline_w / 2.0;
-        fill_round_rect(buf, cw, ch, underline_x, base_y - 3.0, underline_w, 3.0, 1.5, (110, 162, 255), (84, 138, 250), 1.0);
+        fill_round_rect(buf, cw, ch, underline_x, base_y - 3.0, underline_w, 3.0, 1.5, accent_top, accent_bottom, 1.0);
 
         // the card of the active tab
-        fill_round_rect(buf, cw, ch, card_left, card_top, card_w, card_h, 16.0, (30, 33, 41), (25, 28, 35), 1.0);
+        let (card_top_color, card_bottom_color) = colors.card;
+        fill_round_rect(buf, cw, ch, card_left, card_top, card_w, card_h, 16.0, card_top_color, card_bottom_color, 1.0);
 
         match tab {
             TAB_HISTORY => draw_history_shapes(buf, cw, ch, &list),
-            TAB_MODEL => draw_model_shapes(buf, cw, ch, settings, downloads),
+            TAB_MODEL => draw_dictation_shapes(buf, cw, ch, settings, downloads, dictation_scroll),
             _ => draw_settings_tab_shapes(buf, cw, ch, settings, &rows, settings_view, update, capturing),
         }
 
         if let Some(pending) = update.pending() {
             let pill = footer_pill_rect(&pending.version.to_string());
             draw_footer_pill_shape(buf, cw, ch, pill, update.state.panel_open);
+        }
+
+        // The border a few pixels inside the window edge, with the window background
+        // around it. WINDOW_FOOTER_H keeps the version label clear of it.
+        if let Some(border) = colors.window_border {
+            const INSET: f32 = 6.0;
+            const BORDER_WIDTH: f32 = 2.0;
+            const CORNER_RADIUS: f32 = 6.0;
+            let bounds = (INSET, INSET, cw as f32 - 2.0 * INSET, ch as f32 - 2.0 * INSET);
+            stroke_round_rect_inside(buf, cw, ch, bounds, CORNER_RADIUS, BORDER_WIDTH, border);
         }
     }
 
@@ -507,12 +627,12 @@ pub(crate) unsafe fn render_application_window(
     SetBkMode(dc, TRANSPARENT as i32);
 
     SelectObject(dc, title_font() as _);
-    SetTextColor(dc, rgb(237, 241, 247));
+    SetTextColor(dc, colorref(colors.title_text));
     text_left(dc, "Nemotron Bubble", 42, 22, cw - 110, 34);
 
     // Status line between the title and the tab bar, cut off with "..." when too long.
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(140, 150, 164));
+    SetTextColor(dc, colorref(colors.status_text));
     text_left_ellipsis(
         dc,
         status,
@@ -526,24 +646,21 @@ pub(crate) unsafe fn render_application_window(
 
     // close: the ChromeClose glyph of the Windows icon font, like a title bar's X
     SelectObject(dc, icon_font() as _);
-    SetTextColor(dc, rgb(205, 212, 224));
+    SetTextColor(dc, colorref(colors.close_glyph));
     text_center(dc, GLYPH_CLOSE, close_button_rect());
 
     // tab labels
     SelectObject(dc, ui_font() as _);
     for (index, label) in TAB_LABELS.iter().enumerate() {
-        if index == tab {
-            SetTextColor(dc, rgb(245, 248, 252));
-        } else {
-            SetTextColor(dc, rgb(140, 150, 164));
-        }
+        let color = if index == tab { colors.bright_text } else { colors.status_text };
+        SetTextColor(dc, colorref(color));
         let rect = settings_tab_rect(index);
         text_center(dc, label, RectI { bottom: rect.bottom - 4, ..rect });
     }
 
     match tab {
         TAB_HISTORY => draw_history_text(dc, history, &mut list),
-        TAB_MODEL => draw_model_text(dc, settings, model_status, &rows, downloads),
+        TAB_MODEL => draw_dictation_text(dc, settings, model_status, &rows, downloads, dictation_scroll),
         _ => draw_settings_tab_text(dc, settings, &rows, settings_view, update, capturing),
     }
     // The model notice goes on top of the finished Model tab, so its scrim dims

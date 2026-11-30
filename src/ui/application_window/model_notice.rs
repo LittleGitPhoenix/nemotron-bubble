@@ -1,6 +1,6 @@
-//! The annotation over the Model tab that explains how to get a missing speech
+//! The annotation over the Dictation tab that explains how to get a missing speech
 //! model: the tab is dimmed, the controls that solve the problem are ringed and
-//! marked with badges, and a callout below the Downloads rows explains the badges.
+//! marked with badges, and a callout below the download buttons explains the badges.
 
 use crate::*;
 
@@ -17,13 +17,6 @@ const STEP_GAP: i32 = 6;
 const RING_OFFSET: f32 = 4.0;
 /// Corner radius of the buttons and segment tracks that get a ring.
 const CONTROL_RADIUS: f32 = 13.0;
-
-const ACCENT: Rgb = (92, 146, 248);
-const SCRIM: Rgb = (13, 15, 19);
-const SCRIM_ALPHA: f32 = 0.62;
-const CARD: Rgb = (30, 33, 41);
-const CALLOUT_FILL: Rgb = (42, 47, 59);
-const CALLOUT_BORDER: Rgb = (70, 102, 163);
 
 /// The texts of a notice: title, explanation and the steps with their badge labels.
 pub(crate) struct NoticeTexts {
@@ -52,15 +45,11 @@ pub(crate) fn model_notice_texts(notice: ModelNotice) -> NoticeTexts {
             ],
         },
         ModelNotice::SelectedMissing { selected, installed } => {
-            let use_installed = if installed == ModelChoice::English {
-                "Select English to dictate in English right away.".to_string()
-            } else {
-                format!("Select {} to dictate right away.", installed.label())
-            };
+            let use_installed = format!("Select {} to dictate right away.", installed.label());
             NoticeTexts {
-                title: format!("{} model not found", selected.label()),
+                title: format!("{} not found", selected.label()),
                 body: format!(
-                    "Your settings use the {} model, but it is not on this computer. The {} model is.",
+                    "Your settings use {}, but it is not on this computer. {} is.",
                     selected.label(),
                     installed.label()
                 ),
@@ -89,7 +78,7 @@ fn notice_targets(notice: ModelNotice) -> Vec<(RectI, &'static str)> {
             let mut targets: Vec<(RectI, &'static str)> = (0..DOWNLOADABLE_MODELS.len())
                 .map(|index| (download_button_rect(index), "1"))
                 .collect();
-            targets.push((model_track_rect(), "2"));
+            targets.push((model_list_rect(), "2"));
             targets
         }
         ModelNotice::SelectedMissing { selected, installed } => {
@@ -100,7 +89,7 @@ fn notice_targets(notice: ModelNotice) -> Vec<(RectI, &'static str)> {
     }
 }
 
-/// Top of the callout: below the last Downloads row, leaving room for the pointer.
+/// Top of the callout: below the last download button, leaving room for the pointer.
 fn callout_top() -> i32 {
     download_button_rect(DOWNLOADABLE_MODELS.len() - 1).bottom + CALLOUT_GAP
 }
@@ -238,6 +227,9 @@ fn step_badge_center(step: RectI) -> (f32, f32) {
 
 /// Pass 1: scrim with holes, rings, badges and the callout with its pointer.
 pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout: &NoticeLayout) {
+    let colors = theme();
+    let accent = colors.notice_accent;
+    let (callout_fill, callout_border) = (colors.callout_fill, colors.notice_border);
     let card = (
         WINDOW_CARD_LEFT as f32,
         WINDOW_CARD_TOP as f32,
@@ -249,7 +241,7 @@ pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout
         .iter()
         .map(|(target, _)| grown(*target, RING_OFFSET + 4.0))
         .collect();
-    fill_sdf(buf, cw, ch, card, SCRIM, SCRIM_ALPHA, |px, py| {
+    fill_sdf(buf, cw, ch, card, colors.scrim, colors.scrim_alpha, |px, py| {
         holes
             .iter()
             .fold(sd_box(px, py, card, 16.0), |distance, hole| {
@@ -261,13 +253,13 @@ pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout
         let ring = grown(*target, RING_OFFSET);
         let radius = CONTROL_RADIUS + RING_OFFSET;
         let bounds = grown(*target, RING_OFFSET + 5.0);
-        fill_sdf(buf, cw, ch, bounds, ACCENT, 0.22, |px, py| sd_box(px, py, ring, radius).abs() - 4.0);
-        fill_sdf(buf, cw, ch, bounds, ACCENT, 1.0, |px, py| sd_box(px, py, ring, radius).abs() - 1.0);
+        fill_sdf(buf, cw, ch, bounds, accent, 0.22, |px, py| sd_box(px, py, ring, radius).abs() - 4.0);
+        fill_sdf(buf, cw, ch, bounds, accent, 1.0, |px, py| sd_box(px, py, ring, radius).abs() - 1.0);
     }
     for (target, _) in &layout.targets {
         let (cx, cy) = ring_badge_center(*target);
-        fill_circle(buf, cw, ch, cx, cy, 13.0, CARD);
-        fill_circle(buf, cw, ch, cx, cy, 10.0, ACCENT);
+        fill_circle(buf, cw, ch, cx, cy, 13.0, colors.card.0);
+        fill_circle(buf, cw, ch, cx, cy, 10.0, accent);
     }
 
     let callout = layout.callout;
@@ -282,14 +274,14 @@ pub(crate) fn draw_model_notice_shapes(buf: &mut [u32], cw: i32, ch: i32, layout
         .max_by_key(|target| target.bottom)
         .unwrap_or(callout);
     let tip_x = (tip_target.left + tip_target.right) as f32 / 2.0;
-    fill_diamond(buf, cw, ch, tip_x, y, 8.5, CALLOUT_BORDER);
-    fill_round_rect(buf, cw, ch, x, y, w, h, 12.0, CALLOUT_BORDER, CALLOUT_BORDER, 1.0);
-    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 11.0, CALLOUT_FILL, CALLOUT_FILL, 1.0);
-    fill_diamond(buf, cw, ch, tip_x, y + 0.5, 8.5 - std::f32::consts::SQRT_2, CALLOUT_FILL);
+    fill_diamond(buf, cw, ch, tip_x, y, 8.5, callout_border);
+    fill_round_rect(buf, cw, ch, x, y, w, h, 12.0, callout_border, callout_border, 1.0);
+    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 11.0, callout_fill, callout_fill, 1.0);
+    fill_diamond(buf, cw, ch, tip_x, y + 0.5, 8.5 - std::f32::consts::SQRT_2, callout_fill);
 
     for step in &layout.steps {
         let (cx, cy) = step_badge_center(*step);
-        fill_circle(buf, cw, ch, cx, cy, STEP_BADGE_SIZE as f32 / 2.0, ACCENT);
+        fill_circle(buf, cw, ch, cx, cy, STEP_BADGE_SIZE as f32 / 2.0, accent);
     }
 }
 
@@ -301,8 +293,9 @@ pub(crate) unsafe fn draw_model_notice_text(dc: HDC, layout: &NoticeLayout) {
         right: cx as i32 + 10,
         bottom: cy as i32 + 10,
     };
+    let colors = theme();
     SelectObject(dc, badge_font() as _);
-    SetTextColor(dc, rgb(255, 255, 255));
+    SetTextColor(dc, colorref(colors.badge_text));
     for (target, label) in &layout.targets {
         text_center(dc, label, badge_rect(ring_badge_center(*target)));
     }
@@ -311,24 +304,24 @@ pub(crate) unsafe fn draw_model_notice_text(dc: HDC, layout: &NoticeLayout) {
     }
 
     SelectObject(dc, heading_font() as _);
-    SetTextColor(dc, rgb(237, 241, 247));
+    SetTextColor(dc, colorref(colors.title_text));
     text_left_ellipsis(dc, &layout.texts.title, layout.title);
 
     SelectObject(dc, icon_font() as _);
-    SetTextColor(dc, rgb(184, 192, 205));
+    SetTextColor(dc, colorref(colors.soft_text));
     text_center(dc, GLYPH_CLOSE, model_notice_close_rect());
 
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, rgb(184, 192, 205));
+    SetTextColor(dc, colorref(colors.soft_text));
     let body = layout.body;
     text_left(dc, &layout.texts.body, body.left, body.top, body.right - body.left, body.bottom - body.top);
-    SetTextColor(dc, rgb(233, 238, 244));
+    SetTextColor(dc, colorref(colors.heading_text));
     for (step, (_, text)) in layout.steps.iter().zip(&layout.texts.steps) {
         text_left(dc, text, step.left, step.top, step.right - step.left, step.bottom - step.top);
     }
 }
 
-/// A click on the Model tab while the notice shows. The ✕ closes the notice,
+/// A click on the Dictation tab while the notice shows. The ✕ closes the notice,
 /// the rest of the callout swallows clicks so they do not reach the controls
 /// below it. Returns true when the click was handled.
 pub(crate) fn handle_model_notice_click(app: &Arc<AppState>, x: i32, y: i32) -> bool {
@@ -367,9 +360,9 @@ mod tests {
             installed: ModelChoice::English,
         };
         let texts = model_notice_texts(notice);
-        assert_eq!(texts.title, "Multilingual model not found");
-        assert_eq!(texts.steps[0].1, "Select English to dictate in English right away.");
-        assert_eq!(texts.steps[1].1, "Or click Download to get Multilingual (about 2.5\u{A0}GB).");
+        assert_eq!(texts.title, "Nemotron Multilingual not found");
+        assert_eq!(texts.steps[0].1, "Select Nemotron English to dictate right away.");
+        assert_eq!(texts.steps[1].1, "Or click Download to get Nemotron Multilingual (about 2.5\u{A0}GB).");
         let targets = notice_targets(notice);
         assert_eq!(targets.len(), 2);
         assert_eq!(targets[0].0.left, model_rect(ModelChoice::English).left);

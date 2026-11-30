@@ -53,6 +53,7 @@ public static class NemoNative
 $script:WM_KEYDOWN = 0x0100
 $script:WM_LBUTTONDOWN = 0x0201
 $script:WM_LBUTTONUP = 0x0202
+$script:WM_MOUSEMOVE = 0x0200
 $script:WM_RBUTTONUP = 0x0205
 $script:WM_MOUSEWHEEL = 0x020A
 $script:WM_TRAYICON = 0x0401 # WM_USER + 1, see src/ui/tray.rs
@@ -102,6 +103,23 @@ function Send-NemoWheel([IntPtr]$Handle, [int]$Notches)
 		Start-Sleep -Milliseconds 150
 	}
 	Start-Sleep -Milliseconds 250
+}
+
+# A drag with the left button: down at the start, moves in steps to the end, up at the end.
+# The app reads the coordinates from the messages, so the real cursor stays where it is.
+function Send-NemoDrag([IntPtr]$Handle, [int]$FromX, [int]$FromY, [int]$ToX, [int]$ToY, [int]$Steps = 8)
+{
+	[NemoNative]::PostMessageW($Handle, $script:WM_LBUTTONDOWN, [IntPtr]1, (Get-MakeLParam $FromX $FromY)) | Out-Null
+	Start-Sleep -Milliseconds 50
+	for ($step = 1; $step -le $Steps; $step++)
+	{
+		$x = $FromX + [int](($ToX - $FromX) * $step / $Steps)
+		$y = $FromY + [int](($ToY - $FromY) * $step / $Steps)
+		[NemoNative]::PostMessageW($Handle, $script:WM_MOUSEMOVE, [IntPtr]1, (Get-MakeLParam $x $y)) | Out-Null
+		Start-Sleep -Milliseconds 30
+	}
+	[NemoNative]::PostMessageW($Handle, $script:WM_LBUTTONUP, [IntPtr]0, (Get-MakeLParam $ToX $ToY)) | Out-Null
+	Start-Sleep -Milliseconds 400
 }
 
 # Processes started from a work folder (the test instances), never the user's installation.

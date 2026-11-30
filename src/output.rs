@@ -2,8 +2,10 @@
 
 use crate::*;
 
-pub(crate) fn paste_live_tail(app: &Arc<AppState>, text: &str) {
-    if text.is_empty() || !settings_snapshot(app).live_type_into_cursor {
+/// Type `text` at the cursor of the target window, for live typing. Failures only
+/// show in the status line, the dictation goes on.
+pub(crate) fn type_live_text(app: &Arc<AppState>, text: &str) {
+    if text.is_empty() {
         return;
     }
 

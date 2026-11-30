@@ -12,9 +12,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MENU_ITEM_FLAGS, MENUINFO, MF_OWNERDRAW, MIM_APPLYTOSUBMENUS, MIM_BACKGROUND, SetMenuInfo,
 };
 
-const MENU_BACKGROUND: Rgb = (40, 44, 54);
-const MENU_HIGHLIGHT: Rgb = (58, 64, 78);
-const MENU_SEPARATOR: Rgb = (60, 66, 78);
 const MENU_ITEM_HEIGHT: i32 = 28;
 const MENU_SEPARATOR_HEIGHT: i32 = 9;
 // The text starts right of the check mark column.
@@ -26,7 +23,9 @@ const MENU_SUBMENU_ARROW_WIDTH: i32 = 22;
 const GLYPH_CHECK_MARK: &str = "\u{E73E}";
 const GLYPH_CHEVRON_RIGHT: &str = "\u{E76C}";
 
-static MENU_BACKGROUND_BRUSH: OnceCell<isize> = OnceCell::new();
+/// The background brush of each theme, in ThemeChoice::ALL order. Created on first use
+/// and kept for the lifetime of the app, so switching themes creates no new brushes.
+static MENU_BACKGROUND_BRUSHES: [OnceCell<isize>; ThemeChoice::ALL.len()] = [const { OnceCell::new() }; ThemeChoice::ALL.len()];
 
 /// What an owner-drawn entry shows. Windows hands its address back in WM_MEASUREITEM
 /// and WM_DRAWITEM as the item data.
@@ -84,8 +83,9 @@ pub(crate) unsafe fn append_menu_separator(menu: HMENU) {
 /// WM_MEASUREITEM, WM_DRAWITEM and the chosen WM_COMMAND. Destroys the menu with its
 /// submenus afterwards.
 pub(crate) unsafe fn track_popup_menu(menu: HMENU, flags: TRACK_POPUP_MENU_FLAGS, x: i32, y: i32, hwnd: HWND) {
-    let brush = *MENU_BACKGROUND_BRUSH
-        .get_or_init(|| CreateSolidBrush(rgb(MENU_BACKGROUND.0, MENU_BACKGROUND.1, MENU_BACKGROUND.2)) as isize);
+    let active = active_theme();
+    let index = ThemeChoice::ALL.iter().position(|choice| *choice == active).unwrap_or(0);
+    let brush = *MENU_BACKGROUND_BRUSHES[index].get_or_init(|| CreateSolidBrush(colorref(active.colors().menu_background)) as isize);
     let info = MENUINFO {
         cbSize: std::mem::size_of::<MENUINFO>() as u32,
         fMask: MIM_BACKGROUND | MIM_APPLYTOSUBMENUS,
@@ -144,20 +144,23 @@ pub(crate) unsafe fn draw_menu_item(lparam: LPARAM) -> bool {
     let disabled = draw.itemState & (ODS_GRAYED | ODS_DISABLED) != 0;
     let highlighted = draw.itemState & ODS_SELECTED != 0 && !disabled;
 
+    let colors = theme();
     // Shapes into the pixel buffer, then the texts with GDI on top of it.
     {
         let buf = canvas.pixels();
         // Opaque pixels are 0xAARRGGBB.
-        let (bg_r, bg_g, bg_b) = MENU_BACKGROUND;
+        let (bg_r, bg_g, bg_b) = colors.menu_background;
         buf.fill(0xFF00_0000 | (bg_r as u32) << 16 | (bg_g as u32) << 8 | bg_b as u32);
         match entry {
             MenuEntry::Item { .. } if highlighted => {
                 let (w, h) = (width as f32, height as f32);
-                fill_round_rect(buf, width, height, 4.0, 1.0, w - 8.0, h - 2.0, 5.0, MENU_HIGHLIGHT, MENU_HIGHLIGHT, 1.0);
+                let highlight = colors.menu_highlight;
+                fill_round_rect(buf, width, height, 4.0, 1.0, w - 8.0, h - 2.0, 5.0, highlight, highlight, 1.0);
             }
             MenuEntry::Separator => {
                 let y = (height / 2) as f32;
-                fill_round_rect(buf, width, height, 8.0, y, width as f32 - 16.0, 1.0, 0.0, MENU_SEPARATOR, MENU_SEPARATOR, 1.0);
+                let separator = colors.menu_separator;
+                fill_round_rect(buf, width, height, 8.0, y, width as f32 - 16.0, 1.0, 0.0, separator, separator, 1.0);
             }
             MenuEntry::Item { .. } => {}
         }
@@ -173,26 +176,27 @@ pub(crate) unsafe fn draw_menu_item(lparam: LPARAM) -> bool {
         };
         if draw.itemState & ODS_CHECKED != 0 {
             SelectObject(dc, icon_font() as _);
-            SetTextColor(dc, rgb(110, 162, 255));
+            SetTextColor(dc, colorref(colors.link_text));
             text_center(dc, GLYPH_CHECK_MARK, RectI { right: MENU_TEXT_LEFT, ..full });
         }
+        // The only accent entry is the update entry of the tray menu.
         if let Some(glyph) = accent {
             SelectObject(dc, icon_font() as _);
-            SetTextColor(dc, rgb(110, 162, 255));
+            SetTextColor(dc, colorref(colors.update_accent));
             text_center(dc, glyph, RectI { right: MENU_TEXT_LEFT, ..full });
         }
         SelectObject(dc, ui_font() as _);
         let color = match (disabled, accent) {
-            (true, _) => rgb(124, 134, 148),
-            (false, Some(_)) => rgb(110, 162, 255),
-            (false, None) => rgb(233, 238, 244),
+            (true, _) => colors.detail_text,
+            (false, Some(_)) => colors.update_accent,
+            (false, None) => colors.heading_text,
         };
-        SetTextColor(dc, color);
+        SetTextColor(dc, colorref(color));
         let text_right = width - MENU_TEXT_RIGHT_PADDING + 8 - if *opens_submenu { MENU_SUBMENU_ARROW_WIDTH } else { 0 };
         text_left_ellipsis(dc, text, RectI { left: MENU_TEXT_LEFT, right: text_right, ..full });
         if *opens_submenu {
             SelectObject(dc, icon_font() as _);
-            SetTextColor(dc, if disabled { rgb(124, 134, 148) } else { rgb(170, 178, 192) });
+            SetTextColor(dc, colorref(if disabled { colors.detail_text } else { colors.muted_text }));
             text_center(dc, GLYPH_CHEVRON_RIGHT, RectI { left: width - MENU_SUBMENU_ARROW_WIDTH - 4, right: width - 4, ..full });
         }
     }
