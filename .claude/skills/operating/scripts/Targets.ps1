@@ -5,7 +5,7 @@
 # Settings tab entries are in content coordinates (the position at scroll offset 0). That tab
 # scrolls by up to SETTINGS_MAX_SCROLL px, Invoke-Target.ps1 scrolls it to the top or bottom first.
 
-$script:SettingsTabMaxScroll = 236 # SETTINGS_CONTENT_BOTTOM (1016) - SETTINGS_VIEW_BOTTOM (780)
+$script:SettingsTabMaxScroll = 285 # SETTINGS_CONTENT_BOTTOM (1065) - SETTINGS_VIEW_BOTTOM (780)
 $script:SettingsViewBottom = 780  # rows whose center lies below this need the tab scrolled down
 
 $script:Targets = [ordered]@{
@@ -44,11 +44,12 @@ $script:Targets = [ordered]@{
 	'Shortcut'             = @{ Tab = 'Settings'; X = 277; Y = 147 } # starts or cancels the key capture
 	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 240 } # opens a popup menu
 	'AutoStop'             = @{ Tab = 'Settings'; X = 308; Y = 688 } # opens a popup menu (row index 8)
-	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 884 } # opens a popup menu (row 12, after the bubble position)
-	# App updates at the end of the tab: row 13 (switch) and row 14 (state line and Check now)
-	'Toggle:AutoUpdate'    = @{ Tab = 'Settings'; X = 329; Y = 933 }
-	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 982 }
-	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 990 } # opens the update panel while a version is available
+	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 884 } # opens a popup menu (row 12, after the bubble position)
+	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 933 } # opens a popup menu (row 13)
+	# App updates at the end of the tab: row 14 (switch) and row 15 (state line and Check now)
+	'Toggle:AutoUpdate'    = @{ Tab = 'Settings'; X = 329; Y = 982 }
+	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 1031 }
+	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 1039 } # opens the update panel while a version is available
 }
 
 # The spots of the bubble position picker (96 x 42 px at 256,816, cells of 32 x 18 px),

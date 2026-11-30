@@ -227,6 +227,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                     update_ui(&app, |ui| {
                         ui.recording = true;
                         ui.status = "Listening...".to_string();
+                        ui.ticker.clear();
                     });
                     play_start_sound(&app);
                 }
@@ -260,6 +261,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                         if !text.is_empty() {
                             ui.last_voice = Instant::now();
                         }
+                        ui.ticker.push(text);
                         ui.status = if let Err(err) = type_result {
                             format!("Live typing failed: {err}")
                         } else if live_type {
@@ -288,7 +290,10 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                     active = false;
                     if let Some(model) = model.as_mut() {
                         let flush_passes = if fast { 0 } else { 3 };
-                        let finished = dictation.finish(model, flush_passes, |text| paste_live_tail(&app, text));
+                        let finished = dictation.finish(model, flush_passes, |text| {
+                            paste_live_tail(&app, text);
+                            update_ui(&app, |ui| ui.ticker.push(text));
+                        });
 
                         let stats = finished
                             .ms_per_chunk

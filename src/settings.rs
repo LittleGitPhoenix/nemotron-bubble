@@ -37,6 +37,9 @@ pub(crate) struct AppSettings {
     pub(crate) compute: ComputeChoice,
     /// Screen position of the floating bubble (one of six presets).
     pub(crate) bubble_position: BubblePosition,
+    /// What the floating bubble shows while dictating: the waveform alone, or the
+    /// recognized words as a ticker over the dimmed waveform.
+    pub(crate) bubble_display: BubbleDisplay,
     /// Color theme of everything the app draws.
     pub(crate) theme: ThemeChoice,
     /// Input device by its Windows name, e.g. "Microphone (USB Audio)". Empty:
@@ -109,6 +112,54 @@ impl From<String> for BubblePosition {
 
 impl From<BubblePosition> for String {
     fn from(value: BubblePosition) -> Self {
+        value.key().to_string()
+    }
+}
+
+/// What the floating bubble shows. Stored as e.g. "ticker" in settings.json. Unknown
+/// values fall back to Waveform.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub(crate) enum BubbleDisplay {
+    /// The live microphone level only, in the compact bubble.
+    #[default]
+    Waveform,
+    /// The recognized words scroll from right to left over the dimmed waveform, in a
+    /// wider bubble.
+    Ticker,
+}
+
+impl BubbleDisplay {
+    /// Menu order.
+    pub(crate) const ALL: [BubbleDisplay; 2] = [BubbleDisplay::Waveform, BubbleDisplay::Ticker];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            BubbleDisplay::Waveform => "Waveform",
+            BubbleDisplay::Ticker => "Ticker",
+        }
+    }
+
+    /// The settings.json spelling.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            BubbleDisplay::Waveform => "waveform",
+            BubbleDisplay::Ticker => "ticker",
+        }
+    }
+}
+
+impl From<String> for BubbleDisplay {
+    fn from(value: String) -> Self {
+        BubbleDisplay::ALL
+            .into_iter()
+            .find(|display| display.key().eq_ignore_ascii_case(value.trim()))
+            .unwrap_or_default()
+    }
+}
+
+impl From<BubbleDisplay> for String {
+    fn from(value: BubbleDisplay) -> Self {
         value.key().to_string()
     }
 }
@@ -361,6 +412,7 @@ impl Default for AppSettings {
             language: "auto".to_string(),
             compute: ComputeChoice::Cpu,
             bubble_position: BubblePosition::BottomRight,
+            bubble_display: BubbleDisplay::Waveform,
             theme: ThemeChoice::Classic,
             microphone: String::new(),
             // Off by default: the app goes online only when the user asks for it.
@@ -643,6 +695,19 @@ mod tests {
         }
         assert_eq!(BubblePosition::from(" Top-Center ".to_string()), BubblePosition::TopCenter);
         assert_eq!(BubblePosition::from("middle".to_string()), BubblePosition::BottomRight);
+    }
+
+    #[test]
+    fn bubble_display_round_trips_and_defaults_to_waveform() {
+        for display in BubbleDisplay::ALL {
+            assert_eq!(BubbleDisplay::from(String::from(display)), display);
+        }
+        assert_eq!(BubbleDisplay::from(" Ticker ".to_string()), BubbleDisplay::Ticker);
+        assert_eq!(BubbleDisplay::from("marquee".to_string()), BubbleDisplay::Waveform);
+        let settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.bubble_display, BubbleDisplay::Waveform);
+        let settings: AppSettings = serde_json::from_str(r#"{ "bubble_display": "ticker" }"#).unwrap();
+        assert_eq!(settings.bubble_display, BubbleDisplay::Ticker);
     }
 
     #[test]

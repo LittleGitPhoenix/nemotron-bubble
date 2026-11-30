@@ -22,13 +22,15 @@ const PICKER_TASKBAR_HEIGHT: i32 = 6;
 const PICKER_COLUMNS: i32 = 3;
 // The auto-stop button fits its widest value ("5 min") plus padding.
 const AUTO_STOP_BUTTON_WIDTH: i32 = 88;
-// The theme row follows the bubble position row. Its button fits "Monokai" plus padding.
-pub(crate) const THEME_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
+// The bubble display row follows the bubble position row, the theme row follows
+// that. Both buttons fit their widest value ("Waveform", "Monokai") plus padding.
+pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
+pub(crate) const THEME_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
 const THEME_BUTTON_WIDTH: i32 = 116;
 // App updates come last: the switch for automatic checks, then the Updates row
 // with its state and the Check now button.
-pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
-pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 4);
+pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 4);
+pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 5);
 const CHECK_NOW_BUTTON_WIDTH: i32 = 116;
 // Bottom of the content: the Updates row plus the card's padding.
 pub(crate) const SETTINGS_CONTENT_BOTTOM: i32 = UPDATES_ROW_TOP + 44 + 12;
@@ -111,6 +113,20 @@ pub(crate) unsafe fn show_theme_menu(app: &Arc<AppState>) {
     show_menu_below(app, menu, settings_on_screen(app, settings_theme_rect()));
 }
 
+/// Popup menu with the bubble display modes, current one checked.
+pub(crate) unsafe fn show_bubble_display_menu(app: &Arc<AppState>) {
+    let menu = CreatePopupMenu();
+    if menu == null_mut() {
+        return;
+    }
+    let current = settings_snapshot(app).bubble_display;
+    for (index, display) in BubbleDisplay::ALL.iter().enumerate() {
+        let flags = if *display == current { MF_STRING | MF_CHECKED } else { MF_STRING };
+        append_menu_item(menu, flags, IDM_BUBBLE_DISPLAY_BASE + index, display.label());
+    }
+    show_menu_below(app, menu, settings_on_screen(app, settings_bubble_display_rect()));
+}
+
 /// Popup menu with "Windows default" and the connected input devices, current
 /// one checked. A selected device that is not connected is listed greyed out.
 pub(crate) unsafe fn show_microphone_menu(app: &Arc<AppState>) {
@@ -181,6 +197,16 @@ pub(crate) fn settings_auto_stop_rect() -> RectI {
         top: AUTO_STOP_ROW_TOP + 6,
         right: WINDOW_INNER_RIGHT,
         bottom: AUTO_STOP_ROW_TOP + 38,
+    }
+}
+
+/// The bubble display button (opens the display popup menu), right of its label.
+pub(crate) fn settings_bubble_display_rect() -> RectI {
+    RectI {
+        left: WINDOW_INNER_RIGHT - THEME_BUTTON_WIDTH,
+        top: BUBBLE_DISPLAY_ROW_TOP + 6,
+        right: WINDOW_INNER_RIGHT,
+        bottom: BUBBLE_DISPLAY_ROW_TOP + 38,
     }
 }
 
@@ -320,6 +346,8 @@ pub(crate) fn handle_settings_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
         unsafe { show_microphone_menu(app) };
     } else if settings_auto_stop_rect().contains(x, y) {
         unsafe { show_auto_stop_menu(app) };
+    } else if settings_bubble_display_rect().contains(x, y) {
+        unsafe { show_bubble_display_menu(app) };
     } else if settings_theme_rect().contains(x, y) {
         unsafe { show_theme_menu(app) };
     } else if let Some(position) = BubblePosition::ALL
@@ -361,6 +389,7 @@ pub(crate) fn draw_settings_tab_shapes(
         draw_button_bg(card, cw, view_h, settings_auto_stop_rect().shifted(dy), false);
         let picker = bubble_position_picker_rect().shifted(dy);
         draw_bubble_position_picker(card, cw, view_h, picker, settings.bubble_position, dy);
+        draw_button_bg(card, cw, view_h, settings_bubble_display_rect().shifted(dy), false);
         draw_button_bg(card, cw, view_h, settings_theme_rect().shifted(dy), false);
         // Check now: the accent while the check runs, like the shortcut button while capturing.
         draw_button_bg(card, cw, view_h, check_now_rect().shifted(dy), update.state.activity == UpdateActivity::Checking);
@@ -444,6 +473,16 @@ pub(crate) unsafe fn draw_settings_tab_text(
     // bubble position: the detail names the position, the picker is drawn in pass 1
     let position = format!("{}.", settings.bubble_position.label());
     row_label(dc, BUBBLE_POSITION_ROW_TOP + dy, "Bubble position", &position);
+
+    // bubble display: label + detail on the left, popup button on the right
+    row_label(dc, BUBBLE_DISPLAY_ROW_TOP + dy, "Bubble display", "Ticker also shows the words.");
+    SelectObject(dc, ui_font() as _);
+    SetTextColor(dc, colorref(colors.bright_text));
+    text_center(
+        dc,
+        &format!("{}  \u{25BE}", settings.bubble_display.label()),
+        settings_bubble_display_rect().shifted(dy),
+    );
 
     // theme: label + detail on the left, popup button on the right
     row_label(dc, THEME_ROW_TOP + dy, "Theme", "Colors of the bubble and windows.");

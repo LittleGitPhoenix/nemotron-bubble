@@ -5,6 +5,7 @@
 //! | File | Content |
 //! | --- | --- |
 //! | `bubble.png` | the floating bubble on transparency, with its soft shadow |
+//! | `bubble-ticker.png` | the ticker display of the bubble while dictating, with words over the dimmed waveform |
 //! | `demo.gif` | the waveform pulsing on a gradient, as a seamless loop |
 //! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data, split diagonally into *Classic* (top left) and *Monokai* (bottom right) |
 //! | `window-update.png` | the update panel over the Model tab, offering the next minor version |
@@ -40,10 +41,39 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
     {
         let wave = frame_wave(9.0, 48.0);
         let mut buf = vec![0u32; (WIDTH * HEIGHT) as usize];
-        paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &wave, true, true, false);
+        paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &recording_look(&wave));
         let (big, bw, bh) = upscale_premul(&buf, WIDTH as usize, HEIGHT as usize, 2);
         let rgba: Vec<u8> = big.iter().flat_map(|&p| unpremultiply(p)).collect();
         write_png(&dir.join("bubble.png"), bw as u32, bh as u32, &rgba)?;
+    }
+
+    // ---- bubble-ticker.png : the ticker display while dictating, 2x upscaled ----
+    {
+        let width = window_width(BubbleDisplay::Ticker);
+        let pill_width = pill_width(BubbleDisplay::Ticker);
+        let ticker_bars = wave_bar_count(pill_width);
+        let wave: Vec<f32> = (0..ticker_bars)
+            .map(|i| {
+                let syllables = (i as f32 * 0.9).sin().abs();
+                (0.25 + 0.6 * syllables * (0.6 + 0.4 * (i as f32 * 0.37).cos().abs())).clamp(0.06, 1.0)
+            })
+            .collect();
+        let look = BubbleLook {
+            pill_width,
+            waveform: &wave,
+            recording: true,
+            wave_enabled: true,
+            mic_missing: false,
+            wave_strength: TICKER_WAVE_STRENGTH,
+        };
+        let mut buf = vec![0u32; (width * HEIGHT) as usize];
+        paint_bubble_into(&mut buf, width, HEIGHT, 0.0, 0.0, &look);
+        let text = "Hey team, quick update on the release. The new ticker shows the words";
+        let shown = unsafe { text_width_in(ticker_font(), text) } as f32;
+        draw_ticker_text(&mut buf, width, HEIGHT, text, shown, 1.0);
+        let (big, bw, bh) = upscale_premul(&buf, width as usize, HEIGHT as usize, 2);
+        let rgba: Vec<u8> = big.iter().flat_map(|&p| unpremultiply(p)).collect();
+        write_png(&dir.join("bubble-ticker.png"), bw as u32, bh as u32, &rgba)?;
     }
 
     // ---- demo.gif : bubble pulsing on a gradient ----
@@ -61,7 +91,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         for t in 0..FRAMES {
             let wave = frame_wave(t as f32, FRAMES as f32);
             let mut buf = vec![0u32; (WIDTH * HEIGHT) as usize];
-            paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &wave, true, true, false);
+            paint_bubble_into(&mut buf, WIDTH, HEIGHT, 0.0, 0.0, &recording_look(&wave));
             let (big, _, _) = upscale_premul(&buf, WIDTH as usize, HEIGHT as usize, scale);
             let mut frame = bg.clone();
             composite_over(&mut frame, HERO_W, HERO_H, &big, bw, bh, ox, oy);
@@ -180,8 +210,21 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         }
     }
 
-    println!("Wrote bubble.png, demo.gif and window-<tab>.png to {out_dir}");
+    println!("Wrote bubble.png, bubble-ticker.png, demo.gif and window-<tab>.png to {out_dir}");
     Ok(())
+}
+
+/// The waveform bubble while recording, with `wave` as its bars.
+#[cfg(feature = "assets")]
+fn recording_look(wave: &[f32]) -> BubbleLook<'_> {
+    BubbleLook {
+        pill_width: PILL_W,
+        waveform: wave,
+        recording: true,
+        wave_enabled: true,
+        mic_missing: false,
+        wave_strength: 1.0,
+    }
 }
 
 #[cfg(feature = "assets")]

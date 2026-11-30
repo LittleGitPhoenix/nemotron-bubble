@@ -318,6 +318,11 @@ pub(crate) fn handle_command(command: usize) {
                 select_theme(app, ThemeChoice::ALL[id - IDM_THEME_BASE]);
             }
         }
+        id if (IDM_BUBBLE_DISPLAY_BASE..IDM_BUBBLE_DISPLAY_BASE + BubbleDisplay::ALL.len()).contains(&id) => {
+            if let Some(app) = APP.get() {
+                select_bubble_display(app, BubbleDisplay::ALL[id - IDM_BUBBLE_DISPLAY_BASE]);
+            }
+        }
         id if (IDM_COMPUTE_BASE..IDM_COMPUTE_BASE + ComputeChoice::ALL.len()).contains(&id) => {
             if let Some(app) = APP.get() {
                 select_compute(app, ComputeChoice::ALL[id - IDM_COMPUTE_BASE]);

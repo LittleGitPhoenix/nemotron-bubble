@@ -23,6 +23,8 @@ pub(crate) const IDM_MIC_MAX: usize = 64;
 pub(crate) const IDM_AUTO_STOP_BASE: usize = 1600;
 // Theme popup menu: one id per ThemeChoice, in ThemeChoice::ALL order.
 pub(crate) const IDM_THEME_BASE: usize = 1700;
+// Bubble display popup menu: one id per BubbleDisplay, in BubbleDisplay::ALL order.
+pub(crate) const IDM_BUBBLE_DISPLAY_BASE: usize = 1800;
 // The currently-installed tray HICON. Animated icons are swapped in via NIM_MODIFY
 // and the previous one destroyed, so this tracks what needs cleanup.
 pub(crate) static CURRENT_TRAY_ICON: AtomicIsize = AtomicIsize::new(0);

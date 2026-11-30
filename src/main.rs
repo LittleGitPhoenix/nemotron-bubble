@@ -138,6 +138,8 @@ pub(crate) struct UiState {
     pub(crate) waveform: Vec<f32>,
     pub(crate) current_level: f32,
     pub(crate) last_voice: Instant,
+    /// The recognized words the ticker display of the bubble shows.
+    pub(crate) ticker: Ticker,
 }
 
 pub(crate) struct AppState {
@@ -282,6 +284,7 @@ pub(crate) fn run_app() -> Result<()> {
             waveform: vec![0.0; WAVE_BARS],
             current_level: 0.0,
             last_voice: Instant::now(),
+            ticker: Ticker::default(),
         }),
     });
 

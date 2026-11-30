@@ -25,6 +25,7 @@ ___
 | **English or multilingual** | Pick the model. For the multilingual one, pick the spoken language or let the model detect it. |
 | **CPU or GPU** | Run the model on the processor or on any DirectX 12 graphics adapter. |
 | **Live waveform bubble** | A smooth, anti-aliased floating mic meter in one of six preset screen positions. It can also be dragged anywhere. |
+| **Word ticker** | Optionally the bubble also shows the recognized words, scrolling from right to left over the dimmed waveform. |
 | **Tray mode** | Hide the bubble and watch the waveform pulse right in the taskbar tray instead. |
 | **Recent dictations** | A scrollable history. The icon next to each entry copies it, and each entry shows how fast it was processed. |
 | **Copy or paste on stop** | For apps where keystrokes trigger shortcuts, turn off live typing and let the transcript be copied to the clipboard or pasted once when the dictation stops. |
@@ -55,6 +56,7 @@ This is a fork of [snipemanmike/nemotron-bubble](https://github.com/snipemanmike
 | **Language selection** | Tell the multilingual model which language you speak instead of letting it guess. 15 languages are offered, and NVIDIA rates this as more accurate than auto-detection. |
 | **Microphone status at a glance** | Without a microphone the app keeps running instead of quitting. The bubble shows an amber dot and a crossed-out microphone, the tray icon is crossed out, and both tell the reason on hover. A microphone that is connected later is picked up automatically. |
 | **Start, stop and close from the bubble** | Two buttons appear on the bubble's top-right edge while the mouse is over it. The left one starts or stops the dictation, and the ✕ quits the app, so the tray menu is no longer the only way out. |
+| **Word ticker in the bubble** | With *Bubble display* set to *Ticker*, a wider bubble shows the recognized words as they arrive, scrolling from right to left over the dimmed waveform. They stay for two seconds after the dictation and then fade out. Combined with *Paste final on stop* instead of live typing, you see what was understood while the text reaches the app only once at the end. |
 | **App updates** | The app tells you when a new version is on GitHub: an arrow on the bubble, a dot on the tray icon and the new version next to its own. One click downloads, verifies and installs it and restarts the app. A version can be skipped. Checking is manual or every hour, as you like. |
 | **Clear error feedback** | A model that fails to load shows a message instead of the app silently quitting. A log file and `--self-test` help to find the cause. |
 | **Portable** | Settings, history and logs are stored next to the exe instead of in `%APPDATA%`. |
@@ -187,9 +189,14 @@ On by default. The model is loaded at startup and kept in memory, so the first d
 | `Show floating bubble` | Off keeps the app in the tray only. | On |
 | `Bubble click opens window` | Off makes a click on the bubble start and stop the dictation instead. | On |
 | `Bubble position` | One of six presets: top or bottom, each left, center or right. Click the spot on the small picture of the screen. | Bottom right |
+| `Bubble display` | What the bubble shows: *Waveform* (the live microphone level) or *Ticker* (a wider bubble with the recognized words scrolling over the dimmed waveform). | Waveform |
 | `Theme` | The colors of the bubble, the application window, the menus and the tray icon: *Classic* (blue-gray with a blue accent) or *Monokai*. A change applies right away. | Classic |
 | `Check for updates automatically` | Looks for a new version on GitHub 15 s after the start and then every hour. Off: only *Check now* looks. | Off |
 | `Updates` | The update state, e.g. *Up to date, checked 14:02.* **Check now** looks right away. With a new version available, a click on the state opens the [update panel](#updates). | - |
+
+With *Bubble display* set to *Ticker*, the bubble is wider and the recognized words scroll through it while you speak:
+
+<img src="docs/bubble-ticker.png" width="300" alt="The bubble with the Ticker display" />
 
 ### Updates
 
@@ -283,4 +290,4 @@ ___
 ## Authors
 
 - **snipemanmike**: _v0.1_
-- **LittlePhoenix** with Claude: _v1.0 - v1.1_
+- **LittlePhoenix** with Claude: _v1.0 - v1.2_

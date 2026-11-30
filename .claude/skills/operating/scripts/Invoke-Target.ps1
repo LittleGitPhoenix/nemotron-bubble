@@ -52,8 +52,10 @@ if ($clickTab)
 if ($Target -and $clickTab -eq 'Settings')
 {
 	# Scroll to a known offset: the top, or the bottom for rows below the visible card.
-	if ($clickY -lt $script:SettingsViewBottom - 20) { Send-NemoWheel $window -4 }
-	else { Send-NemoWheel $window 4; $clickY -= $script:SettingsTabMaxScroll }
+	# One notch is 60 px, so enough notches to cover the whole range reach either end.
+	$notches = [int][Math]::Ceiling($script:SettingsTabMaxScroll / 60)
+	if ($clickY -lt $script:SettingsViewBottom - 20) { Send-NemoWheel $window (-$notches) }
+	else { Send-NemoWheel $window $notches; $clickY -= $script:SettingsTabMaxScroll }
 }
 Send-NemoClick $window $clickX $clickY
 $X = $clickX

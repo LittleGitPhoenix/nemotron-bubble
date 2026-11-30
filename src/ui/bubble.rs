@@ -1,17 +1,126 @@
 //! The floating bubble: drawing, animation, placement and dragging.
 
 use crate::*;
+use windows_sys::Win32::Graphics::Gdi::{ANTIALIASED_QUALITY, DT_NOCLIP};
 
 // Floating bubble: a soft-shadowed pill rendered with per-pixel alpha. The window
 // is larger than the pill so the drop shadow has room to fall off smoothly.
 pub(crate) const BUBBLE_MARGIN: i32 = 10;
+/// Pill width of the waveform display.
 pub(crate) const PILL_W: i32 = 120;
+/// Pill width of the ticker display, wide enough for about six words.
+pub(crate) const TICKER_PILL_W: i32 = 280;
 pub(crate) const PILL_H: i32 = 54;
+/// Window width of the waveform display. The ticker display is wider, see `window_width`.
 pub(crate) const WIDTH: i32 = PILL_W + BUBBLE_MARGIN * 2;
 pub(crate) const HEIGHT: i32 = PILL_H + BUBBLE_MARGIN * 2;
+/// Bars of the waveform display. Wider pills get proportionally more, see `wave_bar_count`.
 pub(crate) const WAVE_BARS: usize = 18;
 pub(crate) const ANIM_TIMER_ID: usize = 77;
 pub(crate) const ANIM_INTERVAL_MS: u32 = 33; // ~30 fps
+
+// The bars start right of the status dot and end before the pill's right edge.
+const STATUS_DOT_CX: f32 = 15.0;
+const STATUS_DOT_R: f32 = 4.5;
+const WAVE_LEFT_INSET: f32 = STATUS_DOT_CX + STATUS_DOT_R + 6.0;
+const WAVE_RIGHT_INSET: f32 = 12.0;
+
+// Ticker: the text runs from right of the status dot to shortly before the pill's
+// right edge and fades out softly at both ends.
+const TICKER_LEFT_INSET: f32 = STATUS_DOT_CX + STATUS_DOT_R + 8.0;
+const TICKER_RIGHT_INSET: f32 = 16.0;
+const TICKER_EDGE_FADE: f32 = 18.0;
+/// Text height of the ticker font in pixels.
+const TICKER_FONT_HEIGHT: i32 = 14;
+/// Scroll speed while the text keeps up. A backlog of words speeds it up, see `advance_ticker`.
+const TICKER_BASE_SPEED: f32 = 80.0;
+/// Strength of the waveform while text is shown over it.
+pub(crate) const TICKER_WAVE_STRENGTH: f32 = 0.25;
+/// How long the last words stay after a dictation, and how long they take to fade out.
+const TICKER_HOLD: Duration = Duration::from_millis(2000);
+const TICKER_FADE: Duration = Duration::from_millis(600);
+/// Radius in pixels of the dark halo that keeps the text readable over the bars.
+const TICKER_HALO_RADIUS: i32 = 2;
+
+pub(crate) static TICKER_FONT: OnceCell<isize> = OnceCell::new();
+
+/// The pill width of a display mode.
+pub(crate) fn pill_width(display: BubbleDisplay) -> i32 {
+    match display {
+        BubbleDisplay::Waveform => PILL_W,
+        BubbleDisplay::Ticker => TICKER_PILL_W,
+    }
+}
+
+/// The bubble window's width for a display mode: the pill plus the shadow room.
+pub(crate) fn window_width(display: BubbleDisplay) -> i32 {
+    pill_width(display) + BUBBLE_MARGIN * 2
+}
+
+/// The display mode from the settings (Waveform before the app state exists).
+pub(crate) fn current_display() -> BubbleDisplay {
+    APP.get()
+        .map(|app| settings_snapshot(app).bubble_display)
+        .unwrap_or_default()
+}
+
+/// Bars for a pill of `pill_width`, at the same spacing as the 18 bars of the waveform pill.
+pub(crate) fn wave_bar_count(pill_width: i32) -> usize {
+    let base_area = PILL_W as f32 - WAVE_LEFT_INSET - WAVE_RIGHT_INSET;
+    let area = pill_width as f32 - WAVE_LEFT_INSET - WAVE_RIGHT_INSET;
+    ((WAVE_BARS as f32 * area / base_area).round() as usize).max(1)
+}
+
+/// The words of the running or last dictation that the ticker shows.
+#[derive(Debug)]
+pub(crate) struct Ticker {
+    /// Recognized text, without the words that already scrolled out on the left.
+    text: String,
+    /// How many pixels of the text have scrolled in from the right edge.
+    shown: f32,
+    /// When the dictation ended. The text stays for TICKER_HOLD and then fades out.
+    stopped_at: Option<Instant>,
+    /// Strength of the waveform behind the text: 1 without text, eased towards
+    /// TICKER_WAVE_STRENGTH while text is shown.
+    wave_strength: f32,
+    last_tick: Option<Instant>,
+}
+
+impl Default for Ticker {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            shown: 0.0,
+            stopped_at: None,
+            wave_strength: 1.0,
+            last_tick: None,
+        }
+    }
+}
+
+impl Ticker {
+    /// Start over for a new dictation. The waveform strength eases on from where it is.
+    pub(crate) fn clear(&mut self) {
+        self.text.clear();
+        self.shown = 0.0;
+        self.stopped_at = None;
+    }
+
+    /// Append newly recognized text as it came from the model.
+    pub(crate) fn push(&mut self, text: &str) {
+        let text = if self.text.is_empty() { text.trim_start() } else { text };
+        self.text.push_str(text);
+    }
+
+    /// Opacity of the text: 1 while recording and during TICKER_HOLD, then fading to 0.
+    fn alpha(&self, now: Instant) -> f32 {
+        let Some(stopped_at) = self.stopped_at else {
+            return 1.0;
+        };
+        let fading = now.saturating_duration_since(stopped_at).saturating_sub(TICKER_HOLD);
+        (1.0 - fading.as_secs_f32() / TICKER_FADE.as_secs_f32()).clamp(0.0, 1.0)
+    }
+}
 
 pub(crate) struct DragState {
     pub(crate) hwnd: isize,
@@ -42,6 +151,30 @@ pub(crate) fn select_bubble_position(app: &Arc<AppState>, position: BubblePositi
     });
 }
 
+/// Switch what the floating bubble shows and save it. The bubble takes the width of
+/// the new mode at its preset position.
+pub(crate) fn select_bubble_display(app: &Arc<AppState>, display: BubbleDisplay) {
+    let settings = {
+        let mut settings = app
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        settings.bubble_display = display;
+        settings.clone()
+    };
+    save_settings(&settings);
+    unsafe {
+        let hwnd = hwnd_from_app(app);
+        if hwnd != null_mut() {
+            place_window(hwnd);
+        }
+    }
+    // update_ui repaints the bubble in its new size.
+    update_ui(app, |ui| {
+        ui.status = format!("Bubble display: {}.", display.label());
+    });
+}
+
 pub(crate) fn toggle_window_visibility() {
     let Some(app) = APP.get() else {
         return;
@@ -66,15 +199,16 @@ pub(crate) fn handle_click(x: i32, y: i32) {
     let Some(app) = APP.get() else {
         return;
     };
+    let pill_width = pill_width(settings_snapshot(app).bubble_display);
     // The close badge is drawn while the mouse is over the bubble, so a real click
     // on its spot always sees it.
-    if bubble_close_hit(x, y) {
+    if bubble_close_hit(pill_width, x, y) {
         log_info("Quit via the close button of the bubble.");
         handle_command(IDM_QUIT);
         return;
     }
     // The record badge is shown on hover as well, so the same holds for it.
-    if bubble_record_hit(x, y) {
+    if bubble_record_hit(pill_width, x, y) {
         toggle_recording();
         unsafe {
             refresh_bubble_tooltip(hwnd_from_app(app));
@@ -197,8 +331,9 @@ pub(crate) fn report_level(app: &Arc<AppState>, target: f32, rms: f32) {
 /// level. When idle the level decays smoothly to zero so the bars settle instead of
 /// freezing. Returns the peak bar height so callers can decide whether to keep
 /// animating. Runs at the timer rate, which decouples scroll speed from the mic
-/// callback rate for a steady, even flow.
-pub(crate) fn advance_waveform(app: &Arc<AppState>) -> f32 {
+/// callback rate for a steady, even flow. The buffer holds one sample per bar of the
+/// current display (`bars`), padded with silence on the left when it grows.
+pub(crate) fn advance_waveform(app: &Arc<AppState>, bars: usize) -> f32 {
     let mut ui = lock_ui(app);
     if !ui.recording {
         ui.current_level *= 0.80;
@@ -208,14 +343,113 @@ pub(crate) fn advance_waveform(app: &Arc<AppState>) -> f32 {
     }
     let level = ui.current_level;
     ui.waveform.push(level);
-    while ui.waveform.len() > WAVE_BARS {
-        ui.waveform.remove(0);
+    let length = ui.waveform.len();
+    if length > bars {
+        ui.waveform.drain(..length - bars);
+    } else if length < bars {
+        ui.waveform.splice(0..0, std::iter::repeat_n(0.0, bars - length));
     }
     ui.waveform.iter().copied().fold(level, f32::max)
 }
 
+/// The font of the ticker. Grayscale anti-aliasing, because its coverage is read
+/// from a black and white mask (ClearType would give colored fringes).
+pub(crate) fn ticker_font() -> isize {
+    *TICKER_FONT.get_or_init(|| unsafe {
+        let face = wide_null("Segoe UI");
+        CreateFontW(
+            -TICKER_FONT_HEIGHT,
+            0,
+            0,
+            0,
+            FW_SEMIBOLD as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            OUT_DEFAULT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            ANTIALIASED_QUALITY as u32,
+            (DEFAULT_PITCH | FF_DONTCARE) as u32,
+            face.as_ptr(),
+        ) as isize
+    })
+}
+
+/// Where the end of the text comes to rest, in window coordinates: one fade width
+/// before the right edge of the text area, so the last word is fully visible once
+/// the text has caught up. New words slide in through the fade on the right.
+fn ticker_text_end() -> f32 {
+    BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET - TICKER_EDGE_FADE
+}
+
+/// UI-thread tick of the ticker: scroll the text in, drop the words that left on
+/// the left, fade it out after the dictation and ease the waveform strength. Returns
+/// true while the ticker still changes, so the bubble needs repainting.
+pub(crate) fn advance_ticker(app: &Arc<AppState>, display: BubbleDisplay) -> bool {
+    let now = Instant::now();
+    let mut ui = lock_ui(app);
+    let recording = ui.recording;
+    let ticker = &mut ui.ticker;
+    let elapsed = ticker
+        .last_tick
+        .map_or(Duration::from_millis(ANIM_INTERVAL_MS as u64), |last| now.saturating_duration_since(last));
+    let dt = elapsed.as_secs_f32().min(0.1);
+    ticker.last_tick = Some(now);
+
+    if display != BubbleDisplay::Ticker {
+        *ticker = Ticker::default();
+        return false;
+    }
+
+    // Any end of a dictation, including errors, starts the hold time.
+    if !recording && !ticker.text.is_empty() && ticker.stopped_at.is_none() {
+        ticker.stopped_at = Some(now);
+    }
+    if ticker.alpha(now) <= 0.0 {
+        ticker.clear();
+    }
+
+    if !ticker.text.is_empty() {
+        let font = ticker_font();
+        // Steady base speed, plus extra speed in proportion to the backlog, so a burst
+        // of words never piles up and the text does not stop and start with every chunk.
+        let text_width = unsafe { text_width_in(font, &ticker.text) } as f32;
+        let backlog = text_width - ticker.shown;
+        if backlog > 0.0 {
+            let speed = TICKER_BASE_SPEED * (1.0 + (backlog - 50.0).max(0.0) / 50.0);
+            ticker.shown += backlog.min(speed * dt);
+        }
+        // Drop the words that scrolled out completely on the left, so the text stays
+        // short. The text starts `shown` pixels left of its resting end, so a leading
+        // word is gone once its width is less than what extends beyond the left edge.
+        let left = BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET;
+        loop {
+            let leading_spaces = ticker.text.len() - ticker.text.trim_start().len();
+            let Some(space) = ticker.text[leading_spaces..].find(' ') else {
+                break;
+            };
+            let end = leading_spaces + space + 1;
+            let word_width = unsafe { text_width_in(font, &ticker.text[..end]) } as f32;
+            if word_width >= ticker.shown - (ticker_text_end() - left) {
+                break;
+            }
+            ticker.text.drain(..end);
+            ticker.shown -= word_width;
+        }
+    }
+
+    let target = if ticker.text.is_empty() { 1.0 } else { TICKER_WAVE_STRENGTH };
+    ticker.wave_strength += (target - ticker.wave_strength) * (dt / 0.25).min(1.0);
+    if (ticker.wave_strength - target).abs() < 0.005 {
+        ticker.wave_strength = target;
+    }
+    !ticker.text.is_empty() || ticker.wave_strength != target
+}
+
 /// Render the floating bubble into a layered window: drop shadow, glassy pill,
-/// status dot, and the mirrored anti-aliased waveform.
+/// status dot, the mirrored anti-aliased waveform and, in the ticker display, the
+/// recognized words.
 pub(crate) unsafe fn render_bubble(hwnd: HWND) {
     if hwnd == null_mut() {
         return;
@@ -223,45 +457,134 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
     let Some(app) = APP.get() else {
         return;
     };
-    let (waveform, recording, wave_enabled, mic_missing) = {
+    let settings = settings_snapshot(app);
+    let display = settings.bubble_display;
+    let (waveform, recording, mic_missing, ticker) = {
         let ui = lock_ui(app);
-        let settings = settings_snapshot(app);
+        let ticker = &ui.ticker;
+        let shown_text = (display == BubbleDisplay::Ticker && !ticker.text.is_empty())
+            .then(|| (ticker.text.clone(), ticker.shown, ticker.alpha(Instant::now())));
         (
             ui.waveform.clone(),
             ui.recording,
-            settings.waveform_enabled,
             ui.mic_error.is_some(),
+            (shown_text, ticker.wave_strength),
         )
     };
+    let (ticker_text, wave_strength) = ticker;
     let update_pending = pending_update_version(app).is_some();
     UPDATE_BADGE_SHOWN.store(update_pending, Ordering::SeqCst);
 
-    let Some(mut canvas) = Canvas::new(WIDTH, HEIGHT) else {
+    let pill_width = pill_width(display);
+    let (width, height) = (window_width(display), HEIGHT);
+    let Some(mut canvas) = Canvas::new(width, height) else {
         return;
     };
     canvas.clear_transparent();
+    let look = BubbleLook {
+        pill_width,
+        waveform: &waveform,
+        recording,
+        wave_enabled: settings.waveform_enabled,
+        mic_missing: mic_missing && !recording,
+        wave_strength: if display == BubbleDisplay::Ticker { wave_strength } else { 1.0 },
+    };
+    paint_bubble_into(canvas.pixels(), width, height, 0.0, 0.0, &look);
+    if let Some((text, shown, alpha)) = ticker_text {
+        draw_ticker_text(canvas.pixels(), width, height, &text, shown, alpha);
+    }
     {
         let buf = canvas.pixels();
-        paint_bubble_into(
-            buf,
-            WIDTH,
-            HEIGHT,
-            0.0,
-            0.0,
-            &waveform,
-            recording,
-            wave_enabled,
-            mic_missing && !recording,
-        );
         if update_pending {
-            draw_update_badge(buf, WIDTH, HEIGHT, UPDATE_HOVER.load(Ordering::SeqCst));
+            draw_update_badge(buf, width, height, UPDATE_HOVER.load(Ordering::SeqCst));
         }
         if BUBBLE_HOVER.load(Ordering::SeqCst) {
-            draw_record_badge(buf, WIDTH, HEIGHT, recording, RECORD_HOVER.load(Ordering::SeqCst));
-            draw_close_badge(buf, WIDTH, HEIGHT, CLOSE_HOVER.load(Ordering::SeqCst));
+            draw_record_badge(buf, width, height, pill_width, recording, RECORD_HOVER.load(Ordering::SeqCst));
+            draw_close_badge(buf, width, height, pill_width, CLOSE_HOVER.load(Ordering::SeqCst));
         }
     }
     canvas.present_layered(hwnd);
+}
+
+/// Draw the ticker text into the bubble buffer: `text` scrolled in by `shown` pixels,
+/// so it ends at `ticker_text_end` once `shown` is its full width, over a dark halo,
+/// faded out at both edges of the text area and drawn with `alpha`. GDI renders the text white on black into a mask,
+/// whose brightness is the coverage.
+pub(crate) fn draw_ticker_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, shown: f32, alpha: f32) {
+    let left = BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET;
+    let right = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET;
+    let mask_left = left.floor() as i32;
+    let mask_width = right.ceil() as i32 - mask_left;
+    let mask_top = BUBBLE_MARGIN;
+    let mask_height = PILL_H;
+    let Some(mut mask) = (unsafe { Canvas::new(mask_width, mask_height) }) else {
+        return;
+    };
+    mask.clear_transparent();
+    unsafe {
+        let old_font = SelectObject(mask.hdc, ticker_font() as _);
+        SetBkMode(mask.hdc, TRANSPARENT as i32);
+        SetTextColor(mask.hdc, rgb(255, 255, 255));
+        // The text ends at its resting point plus what has not scrolled in yet. One
+        // pixel below the centre looks centred, because the line has no descenders mostly.
+        let text_left = (ticker_text_end() - shown).round() as i32 - mask_left;
+        let mut rect = RECT {
+            left: text_left,
+            top: 1,
+            right: text_left + 100_000,
+            bottom: mask_height + 1,
+        };
+        let wide = wide_null(text);
+        DrawTextW(
+            mask.hdc,
+            wide.as_ptr(),
+            -1,
+            &mut rect,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP,
+        );
+        SelectObject(mask.hdc, old_font);
+        GdiFlush();
+    }
+    let coverage: Vec<f32> = mask.pixels().iter().map(|pixel| ((pixel >> 8) & 0xff) as f32 / 255.0).collect();
+
+    let colors = theme();
+    let (text_color, halo_color) = (colors.content_text, colors.pill.1);
+    let fade = |x: f32| ((x - left) / TICKER_EDGE_FADE).min((right - x) / TICKER_EDGE_FADE).clamp(0.0, 1.0);
+    let at = |x: i32, y: i32| coverage[(y * mask_width + x) as usize];
+    for y in 0..mask_height {
+        let by = y + mask_top;
+        if by < 0 || by >= ch {
+            continue;
+        }
+        for x in 0..mask_width {
+            let bx = x + mask_left;
+            if bx < 0 || bx >= cw {
+                continue;
+            }
+            let edge = fade(bx as f32 + 0.5) * alpha;
+            if edge <= 0.0 {
+                continue;
+            }
+            // The halo is the strongest coverage nearby, which widens the glyphs a little.
+            let mut halo: f32 = 0.0;
+            for dy in -TICKER_HALO_RADIUS..=TICKER_HALO_RADIUS {
+                for dx in -TICKER_HALO_RADIUS..=TICKER_HALO_RADIUS {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx >= 0 && nx < mask_width && ny >= 0 && ny < mask_height {
+                        halo = halo.max(at(nx, ny));
+                    }
+                }
+            }
+            let index = (by * cw + bx) as usize;
+            let (hr, hg, hb) = (halo_color.0 as f32, halo_color.1 as f32, halo_color.2 as f32);
+            blend_px(buf, index, hr, hg, hb, halo * 0.7 * edge);
+            let cover = at(x, y);
+            if cover > 0.0 {
+                let (tr, tg, tb) = (text_color.0 as f32, text_color.1 as f32, text_color.2 as f32);
+                blend_px(buf, index, tr, tg, tb, cover * edge);
+            }
+        }
+    }
 }
 
 // --- Update badge ---------------------------------------------------------------
@@ -270,7 +593,7 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
 /// edge, with the same radius. Unlike the close badge it is always shown while an
 /// update is available.
 const UPDATE_CX: f32 = (BUBBLE_MARGIN + 12) as f32;
-const UPDATE_CY: f32 = CLOSE_CY;
+const UPDATE_CY: f32 = BADGE_CY;
 /// The badge was drawn by the last render, and the mouse is over it.
 static UPDATE_BADGE_SHOWN: AtomicBool = AtomicBool::new(false);
 static UPDATE_HOVER: AtomicBool = AtomicBool::new(false);
@@ -300,24 +623,28 @@ fn draw_update_badge(buf: &mut [u32], cw: i32, ch: i32, hot: bool) {
 
 // --- Close badge --------------------------------------------------------------
 
-/// Centre and radius of the close badge (window coordinates). It sits on the
-/// pill's top-right edge and is shown only while the mouse is over the bubble.
-const CLOSE_CX: f32 = (BUBBLE_MARGIN + PILL_W - 12) as f32;
-const CLOSE_CY: f32 = (BUBBLE_MARGIN + 4) as f32;
+/// Vertical centre of the badges on the pill's top edge and their radius (window coordinates).
+const BADGE_CY: f32 = (BUBBLE_MARGIN + 4) as f32;
 const CLOSE_R: f32 = 8.0;
 /// The mouse is over the bubble, and over its close badge.
 static BUBBLE_HOVER: AtomicBool = AtomicBool::new(false);
 static CLOSE_HOVER: AtomicBool = AtomicBool::new(false);
 
+/// Horizontal centre of the close badge. It sits on the top-right edge of a pill of
+/// `pill_width` and is shown only while the mouse is over the bubble.
+fn close_badge_cx(pill_width: i32) -> f32 {
+    (BUBBLE_MARGIN + pill_width - 12) as f32
+}
+
 /// True when (x, y) in bubble window coordinates hits the close badge. The hit
 /// area is a little larger than the badge, which is small.
-pub(crate) fn bubble_close_hit(x: i32, y: i32) -> bool {
-    (x as f32 + 0.5 - CLOSE_CX).hypot(y as f32 + 0.5 - CLOSE_CY) <= CLOSE_R + 2.0
+pub(crate) fn bubble_close_hit(pill_width: i32, x: i32, y: i32) -> bool {
+    (x as f32 + 0.5 - close_badge_cx(pill_width)).hypot(y as f32 + 0.5 - BADGE_CY) <= CLOSE_R + 2.0
 }
 
 /// Round close badge with an ✕, red while the mouse is over it.
-fn draw_close_badge(buf: &mut [u32], cw: i32, ch: i32, hot: bool) {
-    let (cx, cy, r) = (CLOSE_CX, CLOSE_CY, CLOSE_R);
+fn draw_close_badge(buf: &mut [u32], cw: i32, ch: i32, pill_width: i32, hot: bool) {
+    let (cx, cy, r) = (close_badge_cx(pill_width), BADGE_CY, CLOSE_R);
     let colors = theme();
     let bounds = (cx - r - 2.0, cy - r - 2.0, cx + r + 2.0, cy + r + 2.0);
     // dark ring that separates the badge from the pill edge
@@ -338,23 +665,25 @@ fn draw_close_badge(buf: &mut [u32], cw: i32, ch: i32, hot: bool) {
 
 // --- Record badge -------------------------------------------------------------
 
-/// Centre of the record badge: left of the close badge on the pill's top edge, with
-/// the same radius. Like the close badge it is shown only while the mouse is over
-/// the bubble. The hit areas of both badges are 2 px apart.
-const RECORD_CX: f32 = CLOSE_CX - 22.0;
-const RECORD_CY: f32 = CLOSE_CY;
 /// The mouse is over the record badge.
 static RECORD_HOVER: AtomicBool = AtomicBool::new(false);
 
+/// Horizontal centre of the record badge: left of the close badge on the pill's top
+/// edge, with the same radius. Like the close badge it is shown only while the mouse
+/// is over the bubble. The hit areas of both badges are 2 px apart.
+fn record_badge_cx(pill_width: i32) -> f32 {
+    close_badge_cx(pill_width) - 22.0
+}
+
 /// True when (x, y) in bubble window coordinates hits the record badge.
-pub(crate) fn bubble_record_hit(x: i32, y: i32) -> bool {
-    (x as f32 + 0.5 - RECORD_CX).hypot(y as f32 + 0.5 - RECORD_CY) <= CLOSE_R + 2.0
+pub(crate) fn bubble_record_hit(pill_width: i32, x: i32, y: i32) -> bool {
+    (x as f32 + 0.5 - record_badge_cx(pill_width)).hypot(y as f32 + 0.5 - BADGE_CY) <= CLOSE_R + 2.0
 }
 
 /// Round badge that starts or stops the dictation: a red dot while idle and a
 /// square while recording. Its background lightens while the mouse is over it.
-fn draw_record_badge(buf: &mut [u32], cw: i32, ch: i32, recording: bool, hot: bool) {
-    let (cx, cy, r) = (RECORD_CX, RECORD_CY, CLOSE_R);
+fn draw_record_badge(buf: &mut [u32], cw: i32, ch: i32, pill_width: i32, recording: bool, hot: bool) {
+    let (cx, cy, r) = (record_badge_cx(pill_width), BADGE_CY, CLOSE_R);
     let colors = theme();
     let bounds = (cx - r - 2.0, cy - r - 2.0, cx + r + 2.0, cy + r + 2.0);
     // dark ring that separates the badge from the pill edge
@@ -390,11 +719,12 @@ pub(crate) unsafe fn bubble_mouse_move(hwnd: HWND, x: i32, y: i32) {
         TrackMouseEvent(&mut track);
         render_bubble(hwnd);
     }
-    let hot = bubble_close_hit(x, y);
+    let pill_width = pill_width(current_display());
+    let hot = bubble_close_hit(pill_width, x, y);
     if CLOSE_HOVER.swap(hot, Ordering::SeqCst) != hot {
         render_bubble(hwnd);
     }
-    let record_hot = bubble_record_hit(x, y);
+    let record_hot = bubble_record_hit(pill_width, x, y);
     if RECORD_HOVER.swap(record_hot, Ordering::SeqCst) != record_hot {
         render_bubble(hwnd);
         refresh_bubble_tooltip(hwnd);
@@ -417,25 +747,34 @@ pub(crate) unsafe fn bubble_mouse_leave(hwnd: HWND) {
     render_bubble(hwnd);
 }
 
+/// What `paint_bubble_into` draws.
+pub(crate) struct BubbleLook<'a> {
+    pub(crate) pill_width: i32,
+    /// One level per bar, oldest first.
+    pub(crate) waveform: &'a [f32],
+    pub(crate) recording: bool,
+    pub(crate) wave_enabled: bool,
+    /// The dot turns amber and a crossed-out microphone replaces the waveform.
+    pub(crate) mic_missing: bool,
+    /// Opacity factor of the bars: 1 normally, less while ticker text covers them.
+    pub(crate) wave_strength: f32,
+}
+
 /// Draw the bubble (shadow, glassy pill, status dot, waveform) into a premultiplied
 /// pixel buffer. The bubble's margin box is placed at (ox, oy) so it can be composited
-/// anywhere — used both by the live layered window and the asset exporter. With
-/// `mic_missing` the dot turns amber and a crossed-out microphone replaces the waveform.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_bubble_into(
-    buf: &mut [u32],
-    cw: i32,
-    ch: i32,
-    ox: f32,
-    oy: f32,
-    waveform: &[f32],
-    recording: bool,
-    wave_enabled: bool,
-    mic_missing: bool,
-) {
+/// anywhere, which the live layered window and the asset exporter both use.
+pub(crate) fn paint_bubble_into(buf: &mut [u32], cw: i32, ch: i32, ox: f32, oy: f32, look: &BubbleLook) {
+    let BubbleLook {
+        pill_width,
+        waveform,
+        recording,
+        wave_enabled,
+        mic_missing,
+        wave_strength,
+    } = *look;
     let px = ox + BUBBLE_MARGIN as f32;
     let py = oy + BUBBLE_MARGIN as f32;
-    let pw = PILL_W as f32;
+    let pw = pill_width as f32;
     let ph = PILL_H as f32;
     let radius = ph / 2.0;
     let colors = theme();
@@ -467,8 +806,8 @@ pub(crate) fn paint_bubble_into(
     }
 
     // status dot on the left
-    let dot_r = 4.5;
-    let dot_cx = px + 15.0;
+    let dot_r = STATUS_DOT_R;
+    let dot_cx = px + STATUS_DOT_CX;
     let dot_cy = py + ph / 2.0;
     let (dot_col, dot_a) = if recording {
         (colors.recording, 0.95)
@@ -498,7 +837,7 @@ pub(crate) fn paint_bubble_into(
         return;
     }
     let active = recording && wave_enabled;
-    draw_wave_bars(buf, cw, ch, waveform, active, dot_cx + dot_r, px + pw, py, ph);
+    draw_wave_bars(buf, cw, ch, waveform, active, wave_strength, dot_cx + dot_r, px + pw, py, ph);
 }
 
 /// Crossed-out microphone glyph, about 22 px tall, centred at (cx, cy).
@@ -662,7 +1001,8 @@ unsafe fn refresh_bubble_tooltip(hwnd: HWND) {
     SendMessageW(tooltip, TTM_ACTIVATE, usize::from(!text.is_empty()), 0);
 }
 
-/// Mirrored, rounded, anti-aliased waveform bars centred in the pill.
+/// Mirrored, rounded, anti-aliased waveform bars centred in the pill, one per level
+/// in `wave`, with their opacity scaled by `strength`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_wave_bars(
     buf: &mut [u32],
@@ -670,14 +1010,15 @@ pub(crate) fn draw_wave_bars(
     ch: i32,
     wave: &[f32],
     active: bool,
+    strength: f32,
     left_edge: f32,
     pill_right: f32,
     py: f32,
     ph: f32,
 ) {
     let n = wave.len().max(1);
-    let area_left = left_edge + 6.0;
-    let area_right = pill_right - 12.0;
+    let area_left = left_edge + (WAVE_LEFT_INSET - STATUS_DOT_CX - STATUS_DOT_R);
+    let area_right = pill_right - WAVE_RIGHT_INSET;
     let area_w = (area_right - area_left).max(1.0);
     let pitch = area_w / n as f32;
     let bw = (pitch * 0.55).clamp(2.0, 4.0);
@@ -685,7 +1026,7 @@ pub(crate) fn draw_wave_bars(
     let max_half = ph / 2.0 - 8.0;
     let min_half = 1.3;
     let (top, bot) = if active { theme().wave_active } else { theme().wave_idle };
-    let alpha = if active { 0.97 } else { 0.5 };
+    let alpha = (if active { 0.97 } else { 0.5 }) * strength;
     for (i, &lvl) in wave.iter().enumerate() {
         let v = if active { lvl.clamp(0.0, 1.0) } else { 0.0 };
         let half = (v * max_half).max(min_half);
@@ -714,8 +1055,10 @@ pub(crate) unsafe fn on_anim_tick(hwnd: HWND) {
     let Some(app) = APP.get() else {
         return;
     };
-    let peak = advance_waveform(app);
     let settings = settings_snapshot(app);
+    let display = settings.bubble_display;
+    let peak = advance_waveform(app, wave_bar_count(pill_width(display)));
+    let ticker_moving = advance_ticker(app, display);
     let (recording, silent_for) = {
         let ui = lock_ui(app);
         (ui.recording, ui.last_voice.elapsed())
@@ -732,7 +1075,7 @@ pub(crate) unsafe fn on_anim_tick(hwnd: HWND) {
         return;
     }
 
-    if settings.show_floating_bubble && IsWindowVisible(hwnd) != 0 && (recording || peak > 0.004) {
+    if settings.show_floating_bubble && IsWindowVisible(hwnd) != 0 && (recording || peak > 0.004 || ticker_moving) {
         render_bubble(hwnd);
     }
 
@@ -772,10 +1115,15 @@ pub(crate) unsafe fn work_area(point: Option<POINT>) -> RECT {
 
 /// Move the floating bubble to its preset position on the primary monitor.
 pub(crate) unsafe fn place_window(hwnd: HWND) {
-    let position = APP
+    let (position, display) = APP
         .get()
-        .map(|app| settings_snapshot(app).bubble_position)
+        .map(|app| {
+            let settings = settings_snapshot(app);
+            (settings.bubble_position, settings.bubble_display)
+        })
         .unwrap_or_default();
+    // The ticker display is wider. At a right or center preset it grows to the left.
+    let width = window_width(display);
     let work = work_area(None);
     // Margin between the visible pill and the screen edge / taskbar. The window
     // is BUBBLE_MARGIN larger than the pill on every side (transparent shadow
@@ -786,9 +1134,9 @@ pub(crate) unsafe fn place_window(hwnd: HWND) {
     let x = match position {
         BubblePosition::TopLeft | BubblePosition::BottomLeft => work.left + GAP,
         BubblePosition::TopCenter | BubblePosition::BottomCenter => {
-            work.left + (work.right - work.left - WIDTH) / 2
+            work.left + (work.right - work.left - width) / 2
         }
-        BubblePosition::TopRight | BubblePosition::BottomRight => work.right - WIDTH - GAP,
+        BubblePosition::TopRight | BubblePosition::BottomRight => work.right - width - GAP,
     };
     let y = match position {
         BubblePosition::TopLeft | BubblePosition::TopCenter | BubblePosition::TopRight => work.top + GAP,
@@ -796,7 +1144,7 @@ pub(crate) unsafe fn place_window(hwnd: HWND) {
     };
     // Position only — visibility is controlled separately so the first frame is
     // rendered (via UpdateLayeredWindow) before the window is shown.
-    SetWindowPos(hwnd, HWND_TOPMOST, x, y, WIDTH, HEIGHT, SWP_NOACTIVATE);
+    SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, HEIGHT, SWP_NOACTIVATE);
 }
 
 /// A zero-size rectangle at the mouse cursor.
@@ -825,111 +1173,207 @@ mod tests {
 
     #[test]
     fn no_microphone_icon_is_centred_in_the_pill() {
-        let mut buffer = vec![0u32; (WIDTH * HEIGHT) as usize];
-        let wave = [0.0; WAVE_BARS];
-        paint_bubble_into(&mut buffer, WIDTH, HEIGHT, 0.0, 0.0, &wave, false, true, true);
-        let amber = |x: i32, y: i32| is_amber(buffer[(y * WIDTH + x) as usize]);
-        let column_has_amber = |x: i32| (0..HEIGHT).any(|y| amber(x, y));
+        for display in BubbleDisplay::ALL {
+            let (pill_width, width) = (pill_width(display), window_width(display));
+            let mut buffer = vec![0u32; (width * HEIGHT) as usize];
+            let wave = vec![0.0; wave_bar_count(pill_width)];
+            let look = BubbleLook {
+                pill_width,
+                waveform: &wave,
+                recording: false,
+                wave_enabled: true,
+                mic_missing: true,
+                wave_strength: 1.0,
+            };
+            paint_bubble_into(&mut buffer, width, HEIGHT, 0.0, 0.0, &look);
+            let amber = |x: i32, y: i32| is_amber(buffer[(y * width + x) as usize]);
+            let column_has_amber = |x: i32| (0..HEIGHT).any(|y| amber(x, y));
 
-        // The amber status dot comes first from the left. The icon starts after the first
-        // column without amber that follows it.
-        let dot_start = (0..WIDTH).find(|&x| column_has_amber(x)).expect("Status dot not found.");
-        let dot_end = (dot_start..WIDTH).find(|&x| !column_has_amber(x)).expect("Status dot never ends.");
+            // The amber status dot comes first from the left. The icon starts after the first
+            // column without amber that follows it.
+            let dot_start = (0..width).find(|&x| column_has_amber(x)).expect("Status dot not found.");
+            let dot_end = (dot_start..width).find(|&x| !column_has_amber(x)).expect("Status dot never ends.");
 
-        let (mut left, mut right, mut top, mut bottom) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for y in 0..HEIGHT {
-            for x in dot_end..WIDTH {
-                if amber(x, y) {
-                    left = left.min(x);
-                    right = right.max(x);
-                    top = top.min(y);
-                    bottom = bottom.max(y);
+            let (mut left, mut right, mut top, mut bottom) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+            for y in 0..HEIGHT {
+                for x in dot_end..width {
+                    if amber(x, y) {
+                        left = left.min(x);
+                        right = right.max(x);
+                        top = top.min(y);
+                        bottom = bottom.max(y);
+                    }
                 }
             }
-        }
-        assert!(left <= right, "No microphone icon found right of the status dot.");
+            assert!(left <= right, "No microphone icon found right of the status dot ({display:?}).");
 
-        let icon_centre_x = (left + right + 1) as f32 / 2.0;
-        let icon_centre_y = (top + bottom + 1) as f32 / 2.0;
-        let pill_centre_x = BUBBLE_MARGIN as f32 + PILL_W as f32 / 2.0;
-        let pill_centre_y = BUBBLE_MARGIN as f32 + PILL_H as f32 / 2.0;
-        assert!(
-            (icon_centre_x - pill_centre_x).abs() <= 1.0,
-            "Icon centre x {icon_centre_x} is not the pill centre x {pill_centre_x}."
-        );
-        assert!(
-            (icon_centre_y - pill_centre_y).abs() <= 1.0,
-            "Icon centre y {icon_centre_y} is not the pill centre y {pill_centre_y}."
-        );
+            let icon_centre_x = (left + right + 1) as f32 / 2.0;
+            let icon_centre_y = (top + bottom + 1) as f32 / 2.0;
+            let pill_centre_x = BUBBLE_MARGIN as f32 + pill_width as f32 / 2.0;
+            let pill_centre_y = BUBBLE_MARGIN as f32 + PILL_H as f32 / 2.0;
+            assert!(
+                (icon_centre_x - pill_centre_x).abs() <= 1.0,
+                "Icon centre x {icon_centre_x} is not the pill centre x {pill_centre_x} ({display:?})."
+            );
+            assert!(
+                (icon_centre_y - pill_centre_y).abs() <= 1.0,
+                "Icon centre y {icon_centre_y} is not the pill centre y {pill_centre_y} ({display:?})."
+            );
+        }
     }
 
     #[test]
     fn update_badge_fits_the_window_and_keeps_clear_of_the_close_badge() {
-        // Both badges, with their dark ring, lie inside the window.
-        let reach = CLOSE_R + 2.0;
-        assert!(UPDATE_CX - reach >= 0.0 && UPDATE_CY - reach >= 0.0);
-        assert!(CLOSE_CX + reach <= WIDTH as f32 && CLOSE_CY + reach <= HEIGHT as f32);
+        for display in BubbleDisplay::ALL {
+            let (pill_width, width) = (pill_width(display), window_width(display));
+            let close_cx = close_badge_cx(pill_width);
+            // Both badges, with their dark ring, lie inside the window.
+            let reach = CLOSE_R + 2.0;
+            assert!(UPDATE_CX - reach >= 0.0 && UPDATE_CY - reach >= 0.0);
+            assert!(close_cx + reach <= width as f32 && BADGE_CY + reach <= HEIGHT as f32);
 
-        // Their hit areas are far apart, so a click never reaches the wrong one.
-        let (update_x, update_y) = (UPDATE_CX as i32, UPDATE_CY as i32);
-        let (close_x, close_y) = (CLOSE_CX as i32, CLOSE_CY as i32);
-        assert!((CLOSE_CX - UPDATE_CX).hypot(CLOSE_CY - UPDATE_CY) > 2.0 * reach + 20.0);
-        assert!(bubble_update_hit(update_x, update_y) && !bubble_close_hit(update_x, update_y));
-        assert!(bubble_close_hit(close_x, close_y) && !bubble_update_hit(close_x, close_y));
+            // Their hit areas are far apart, so a click never reaches the wrong one.
+            let (update_x, update_y) = (UPDATE_CX as i32, UPDATE_CY as i32);
+            let (close_x, close_y) = (close_cx as i32, BADGE_CY as i32);
+            assert!((close_cx - UPDATE_CX).hypot(BADGE_CY - UPDATE_CY) > 2.0 * reach + 20.0);
+            assert!(bubble_update_hit(update_x, update_y) && !bubble_close_hit(pill_width, update_x, update_y));
+            assert!(bubble_close_hit(pill_width, close_x, close_y) && !bubble_update_hit(close_x, close_y));
 
-        // The badge paints only around its own centre: the accent circle with the arrow.
-        let mut buffer = vec![0u32; (WIDTH * HEIGHT) as usize];
-        draw_update_badge(&mut buffer, WIDTH, HEIGHT, false);
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
-                if buffer[(y * WIDTH + x) as usize] != 0 {
-                    let distance = (x as f32 + 0.5 - UPDATE_CX).hypot(y as f32 + 0.5 - UPDATE_CY);
-                    assert!(distance <= CLOSE_R + 3.0, "Pixel {x},{y} is {distance} px from the badge centre.");
-                }
-            }
-        }
-        let pixel = buffer[((update_y + 2) * WIDTH + update_x - 6) as usize];
-        let (red, blue) = (((pixel >> 16) & 0xff) as i32, (pixel & 0xff) as i32);
-        assert!(blue - red > 100, "The badge is not accent blue: {pixel:08x}.");
-        assert_eq!(buffer[(close_y * WIDTH + close_x) as usize], 0, "The update badge reaches the close badge.");
-    }
-
-    #[test]
-    fn record_badge_sits_left_of_the_close_badge_without_overlapping_it() {
-        let reach = CLOSE_R + 2.0;
-        assert!(RECORD_CX < CLOSE_CX && RECORD_CY == CLOSE_CY);
-        assert!(RECORD_CX - reach > UPDATE_CX + reach, "The record badge reaches the update badge.");
-
-        // The hit areas are disjoint, so a click never reaches the wrong badge.
-        let (record_x, record_y) = (RECORD_CX as i32, RECORD_CY as i32);
-        let (close_x, close_y) = (CLOSE_CX as i32, CLOSE_CY as i32);
-        assert!(CLOSE_CX - RECORD_CX > 2.0 * reach);
-        assert!(bubble_record_hit(record_x, record_y) && !bubble_close_hit(record_x, record_y));
-        assert!(bubble_close_hit(close_x, close_y) && !bubble_record_hit(close_x, close_y));
-
-        let red_minus_blue = |pixel: u32| ((pixel >> 16) & 0xff) as i32 - (pixel & 0xff) as i32;
-        for recording in [false, true] {
-            let mut buffer = vec![0u32; (WIDTH * HEIGHT) as usize];
-            draw_record_badge(&mut buffer, WIDTH, HEIGHT, recording, false);
+            // The badge paints only around its own centre: the accent circle with the arrow.
+            let mut buffer = vec![0u32; (width * HEIGHT) as usize];
+            draw_update_badge(&mut buffer, width, HEIGHT, false);
             for y in 0..HEIGHT {
-                for x in 0..WIDTH {
-                    if buffer[(y * WIDTH + x) as usize] != 0 {
-                        let distance = (x as f32 + 0.5 - RECORD_CX).hypot(y as f32 + 0.5 - RECORD_CY);
+                for x in 0..width {
+                    if buffer[(y * width + x) as usize] != 0 {
+                        let distance = (x as f32 + 0.5 - UPDATE_CX).hypot(y as f32 + 0.5 - UPDATE_CY);
                         assert!(distance <= CLOSE_R + 3.0, "Pixel {x},{y} is {distance} px from the badge centre.");
                     }
                 }
             }
-            // A red dot while idle, a light gray square while recording. The pixel
-            // near a corner of the square lies outside the dot.
-            let centre = buffer[(record_y * WIDTH + record_x) as usize];
-            let corner = buffer[((record_y + 2) * WIDTH + record_x + 2) as usize];
-            if recording {
-                assert!(red_minus_blue(centre).abs() < 40, "The stop square is not gray: {centre:08x}.");
-                assert!(corner & 0xff > 180, "The stop square has no corner: {corner:08x}.");
-            } else {
-                assert!(red_minus_blue(centre) > 100, "The start dot is not red: {centre:08x}.");
-                assert!(corner & 0xff < 120, "The start dot is square: {corner:08x}.");
+            let pixel = buffer[((update_y + 2) * width + update_x - 6) as usize];
+            let (red, blue) = (((pixel >> 16) & 0xff) as i32, (pixel & 0xff) as i32);
+            assert!(blue - red > 100, "The badge is not accent blue: {pixel:08x}.");
+            assert_eq!(buffer[(close_y * width + close_x) as usize], 0, "The update badge reaches the close badge.");
+        }
+    }
+
+    #[test]
+    fn record_badge_sits_left_of_the_close_badge_without_overlapping_it() {
+        for display in BubbleDisplay::ALL {
+            let (pill_width, width) = (pill_width(display), window_width(display));
+            let (record_cx, close_cx) = (record_badge_cx(pill_width), close_badge_cx(pill_width));
+            let reach = CLOSE_R + 2.0;
+            assert!(record_cx < close_cx);
+            assert!(record_cx - reach > UPDATE_CX + reach, "The record badge reaches the update badge.");
+
+            // The hit areas are disjoint, so a click never reaches the wrong badge.
+            let (record_x, record_y) = (record_cx as i32, BADGE_CY as i32);
+            let (close_x, close_y) = (close_cx as i32, BADGE_CY as i32);
+            assert!(close_cx - record_cx > 2.0 * reach);
+            assert!(bubble_record_hit(pill_width, record_x, record_y) && !bubble_close_hit(pill_width, record_x, record_y));
+            assert!(bubble_close_hit(pill_width, close_x, close_y) && !bubble_record_hit(pill_width, close_x, close_y));
+
+            let red_minus_blue = |pixel: u32| ((pixel >> 16) & 0xff) as i32 - (pixel & 0xff) as i32;
+            for recording in [false, true] {
+                let mut buffer = vec![0u32; (width * HEIGHT) as usize];
+                draw_record_badge(&mut buffer, width, HEIGHT, pill_width, recording, false);
+                for y in 0..HEIGHT {
+                    for x in 0..width {
+                        if buffer[(y * width + x) as usize] != 0 {
+                            let distance = (x as f32 + 0.5 - record_cx).hypot(y as f32 + 0.5 - BADGE_CY);
+                            assert!(distance <= CLOSE_R + 3.0, "Pixel {x},{y} is {distance} px from the badge centre.");
+                        }
+                    }
+                }
+                // A red dot while idle, a light gray square while recording. The pixel
+                // near a corner of the square lies outside the dot.
+                let centre = buffer[(record_y * width + record_x) as usize];
+                let corner = buffer[((record_y + 2) * width + record_x + 2) as usize];
+                if recording {
+                    assert!(red_minus_blue(centre).abs() < 40, "The stop square is not gray: {centre:08x}.");
+                    assert!(corner & 0xff > 180, "The stop square has no corner: {corner:08x}.");
+                } else {
+                    assert!(red_minus_blue(centre) > 100, "The start dot is not red: {centre:08x}.");
+                    assert!(corner & 0xff < 120, "The start dot is square: {corner:08x}.");
+                }
             }
+        }
+    }
+
+    #[test]
+    fn wider_pills_get_more_bars_at_the_same_spacing() {
+        assert_eq!(wave_bar_count(PILL_W), WAVE_BARS);
+        assert_eq!(wave_bar_count(TICKER_PILL_W), 53);
+        assert_eq!(window_width(BubbleDisplay::Waveform), WIDTH);
+        assert_eq!(window_width(BubbleDisplay::Ticker), TICKER_PILL_W + 2 * BUBBLE_MARGIN);
+    }
+
+    #[test]
+    fn ticker_trims_the_first_piece_and_fades_after_the_hold_time() {
+        let mut ticker = Ticker::default();
+        ticker.push(" Hello");
+        ticker.push(" world");
+        assert_eq!(ticker.text, "Hello world");
+
+        let stopped = Instant::now();
+        assert_eq!(ticker.alpha(stopped), 1.0);
+        ticker.stopped_at = Some(stopped);
+        assert_eq!(ticker.alpha(stopped + TICKER_HOLD), 1.0);
+        let halfway = ticker.alpha(stopped + TICKER_HOLD + TICKER_FADE / 2);
+        assert!((halfway - 0.5).abs() < 0.01, "Halfway through the fade the alpha is {halfway}.");
+        assert_eq!(ticker.alpha(stopped + TICKER_HOLD + TICKER_FADE), 0.0);
+
+        ticker.clear();
+        assert!(ticker.text.is_empty() && ticker.stopped_at.is_none());
+    }
+
+    #[test]
+    fn ticker_text_stays_inside_its_area_and_fades_at_the_edges() {
+        let width = window_width(BubbleDisplay::Ticker);
+        let text = "The quick brown fox jumps over the lazy dog and keeps on running";
+        let text_width = unsafe { text_width_in(ticker_font(), text) } as f32;
+        let area_width = TICKER_PILL_W as f32 - TICKER_LEFT_INSET - TICKER_RIGHT_INSET;
+        assert!(text_width > area_width, "The test text must be wider than the ticker.");
+        let mut buffer = vec![0u32; (width * HEIGHT) as usize];
+        draw_ticker_text(&mut buffer, width, HEIGHT, text, text_width, 1.0);
+
+        let left = BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET;
+        let right = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET;
+        let alpha = |x: i32, y: i32| buffer[(y * width + x) as usize] >> 24;
+        let column_alpha = |x: i32| (0..HEIGHT).map(|y| alpha(x, y)).max().unwrap_or(0);
+        for x in 0..width {
+            let centre = x as f32 + 0.5;
+            if centre <= left || centre >= right {
+                assert_eq!(column_alpha(x), 0, "Column {x} is outside the ticker area but painted.");
+            }
+        }
+        // The middle is fully opaque where a glyph is, the edges are faded.
+        let middle = ((left + right) / 2.0) as i32;
+        let strongest_middle = (middle - 20..middle + 20).map(column_alpha).max().unwrap_or(0);
+        assert!(strongest_middle > 230, "The text in the middle is too faint: {strongest_middle}.");
+        let strongest_edge = column_alpha(left.ceil() as i32).max(column_alpha(right.floor() as i32 - 1));
+        assert!(strongest_edge < 40, "The text is not faded at the edges: {strongest_edge}.");
+    }
+
+    #[test]
+    fn the_last_word_is_fully_visible_once_the_text_has_caught_up() {
+        let width = window_width(BubbleDisplay::Ticker);
+        let text = "while I speak";
+        let text_width = unsafe { text_width_in(ticker_font(), text) } as f32;
+        let mut buffer = vec![0u32; (width * HEIGHT) as usize];
+        draw_ticker_text(&mut buffer, width, HEIGHT, text, text_width, 1.0);
+
+        // The final glyph ends at the resting point, left of the fade zone, so its
+        // columns are drawn at full strength.
+        let alpha = |x: i32, y: i32| buffer[(y * width + x) as usize] >> 24;
+        let column_alpha = |x: i32| (0..HEIGHT).map(|y| alpha(x, y)).max().unwrap_or(0);
+        let end = ticker_text_end().round() as i32;
+        let last_glyph = (end - 6..end).map(column_alpha).max().unwrap_or(0);
+        assert!(last_glyph > 230, "The end of the last word is faded: {last_glyph}.");
+        // Nothing but the halo reaches into the fade zone.
+        let right = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET;
+        for x in end + TICKER_HALO_RADIUS + 2..right.ceil() as i32 {
+            assert_eq!(column_alpha(x), 0, "Column {x} right of the resting text is painted.");
         }
     }
 }
