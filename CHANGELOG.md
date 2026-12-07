@@ -5,6 +5,17 @@ All notable changes to **Nemotron Bubble** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ___
 
+## 1.3.0
+
+📅 _2026-??-??_
+✏️ _LittlePhoenix_
+
+### Fixed
+
+- Pasting the text on stop no longer replaces the content of the clipboard. This also applies when *Refine on stop* turns *Type live* into pasting. The content comes back as soon as the target app has read the pasted text, at the latest after two seconds. Text, formatted text, images and files copied in Explorer are restored. Content that apps only keep as drawing objects or in their own formats (e.g. Excel's copy mode with the marching ants, or Outlook attachments) is lost. Neither the pasted text nor the restored content shows up as a new entry in the Windows clipboard history.
+
+___
+
 ## 1.2.0
 
 📅 _2026-11-30_

@@ -212,7 +212,7 @@ Where the text goes:
 | Choice | Meaning |
 | --- | --- |
 | **Type live** (default) | Types the words at the cursor while you speak. The clipboard stays untouched. **Also copy to clipboard** additionally copies the whole text when you stop. |
-| **Paste on stop** | Pastes the whole text once when you stop. For apps where keystrokes trigger shortcuts. |
+| **Paste on stop** | Pastes the whole text once when you stop. For apps where keystrokes trigger shortcuts. What you had copied before is back on the clipboard afterwards. |
 | **Clipboard** | Copies the whole text when you stop. Nothing is typed. |
 
 Typed text cannot be replaced by the refined one, so *Type live* is not available while *Refine on stop* is on. The text is pasted on stop instead, and *Type live* comes back when you turn refining off or select a Nemotron model. Combined with the [word ticker](#settings), you still see the words while you speak.

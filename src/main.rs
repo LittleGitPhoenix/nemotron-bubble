@@ -6,6 +6,7 @@
 #[cfg(feature = "assets")]
 mod assets;
 mod audio;
+mod clipboard;
 mod diagnostics;
 mod download;
 mod engine;
@@ -22,6 +23,7 @@ mod util;
 #[cfg(feature = "assets")]
 use assets::*;
 use audio::*;
+use clipboard::*;
 use diagnostics::*;
 use download::*;
 use engine::*;
@@ -55,7 +57,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    GetLastError, GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, SetLastError,
+    WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen, CreateBitmap,
@@ -77,10 +80,11 @@ use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+    GetOpenClipboardWindow, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::UI::Controls::{
@@ -103,7 +107,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreatePopupMenu, CreateWindowExW,
     CreateIconIndirect, DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW,
     GetCursorPos, GetForegroundWindow, GetMessageW,
-    GetSystemMetrics, GetWindowRect, HICON, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDI_APPLICATION,
+    GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, HICON, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDI_APPLICATION,
     IsWindow, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, LWA_ALPHA, MB_ICONERROR,
     MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MESSAGEBOX_STYLE, MF_CHECKED, MF_GRAYED,
     HMENU, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
@@ -113,7 +117,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenu, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_APP, WM_COMMAND, WM_CREATE,
     WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_MEASUREITEM,
     WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN,
-    WM_CAPTURECHANGED, WM_TIMER, WM_USER, WNDCLASSW,
+    WM_CAPTURECHANGED, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WM_TIMER, WM_USER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use winreg::RegKey;

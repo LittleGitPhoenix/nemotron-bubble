@@ -277,6 +277,15 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             }
             0
         }
+        // The text of a paste is offered with delayed rendering (src/clipboard.rs).
+        WM_RENDERFORMAT => {
+            render_pending_paste(wparam as u32);
+            0
+        }
+        WM_RENDERALLFORMATS => {
+            render_all_pending_pastes(hwnd);
+            0
+        }
         WM_DESTROY => {
             if let Some(app) = APP.get() {
                 if hwnd == hwnd_from_app(app) {

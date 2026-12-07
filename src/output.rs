@@ -19,6 +19,17 @@ pub(crate) fn type_live_text(app: &Arc<AppState>, text: &str) {
     }
 }
 
+/// How long a paste waits for the target app to read the text before the saved
+/// clipboard content comes back anyway.
+const PASTE_READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// Some apps read the text in more than one go, so the restore waits a moment after
+/// the first read.
+const PASTE_READ_GRACE: Duration = Duration::from_millis(100);
+
+/// Paste `text` into the target window with Ctrl+V. The content the clipboard had
+/// before comes back afterwards, except formats that are no block of memory (see
+/// `save_clipboard`). Neither the text nor the restored content shows up as a new
+/// entry in the clipboard history.
 pub(crate) fn paste_text_to_target(
     text: &str,
     owner_hwnd: HWND,
@@ -29,63 +40,48 @@ pub(crate) fn paste_text_to_target(
         return Ok(());
     }
 
-    set_clipboard_text(text, owner_hwnd)?;
-
-    unsafe {
-        let target = if target_hwnd == null_mut() {
-            GetForegroundWindow()
-        } else {
-            target_hwnd
-        };
-
-        if target != null_mut()
-            && target != owner_hwnd
-            && IsWindow(target) != 0
-            && SetForegroundWindow(target) != 0
-        {
-            thread::sleep(Duration::from_millis(delay_ms));
+    let target = if target_hwnd.is_null() {
+        unsafe { GetForegroundWindow() }
+    } else {
+        target_hwnd
+    };
+    let saved = match save_clipboard(owner_hwnd) {
+        Ok(saved) => Some(saved),
+        Err(err) => {
+            log_error(&format!("The clipboard could not be saved and is not restored after the paste: {err:#}"));
+            None
         }
+    };
 
-        send_ctrl_v()
+    let pasted = offer_paste_text(text, owner_hwnd, window_process(target)).and_then(|read| {
+        unsafe {
+            if !target.is_null()
+                && target != owner_hwnd
+                && IsWindow(target) != 0
+                && SetForegroundWindow(target) != 0
+            {
+                thread::sleep(Duration::from_millis(delay_ms));
+            }
+            send_ctrl_v()?;
+        }
+        // The text is rendered only when the target reads it, so the restore must not
+        // come earlier. Otherwise the target would paste the saved content.
+        match read.recv_timeout(PASTE_READ_TIMEOUT) {
+            Ok(()) => thread::sleep(PASTE_READ_GRACE),
+            Err(_) => log_info("The target app did not read the pasted text in time. The clipboard is restored anyway."),
+        }
+        Ok(())
+    });
+
+    if let Some(saved) = saved {
+        match restore_clipboard(&saved, owner_hwnd) {
+            Ok(true) => {}
+            Ok(false) => log_info("The clipboard changed during the paste and is not restored."),
+            Err(err) => log_error(&format!("Restoring the clipboard after the paste failed: {err:#}")),
+        }
     }
-}
-
-pub(crate) fn set_clipboard_text(text: &str, owner_hwnd: HWND) -> Result<()> {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let byte_len = wide.len() * std::mem::size_of::<u16>();
-
-    unsafe {
-        if OpenClipboard(owner_hwnd) == 0 {
-            return Err(anyhow!("clipboard is busy"));
-        }
-
-        EmptyClipboard();
-        let handle = GlobalAlloc(GMEM_MOVEABLE, byte_len);
-        if handle == null_mut() {
-            CloseClipboard();
-            return Err(anyhow!("clipboard allocation failed"));
-        }
-
-        let locked = GlobalLock(handle) as *mut u16;
-        if locked == null_mut() {
-            GlobalFree(handle as HGLOBAL);
-            CloseClipboard();
-            return Err(anyhow!("clipboard lock failed"));
-        }
-
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), locked, wide.len());
-        GlobalUnlock(handle);
-
-        if SetClipboardData(CF_UNICODETEXT as u32, handle) == null_mut() {
-            GlobalFree(handle as HGLOBAL);
-            CloseClipboard();
-            return Err(anyhow!("clipboard set failed"));
-        }
-
-        CloseClipboard();
-    }
-
-    Ok(())
+    withdraw_paste_text();
+    pasted
 }
 
 /// Prepend key-up events for any modifier the user is physically holding, so an

@@ -20,7 +20,8 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/update.rs` | App updates from GitHub: update check, download, verification, installation and restart |
 | `src/engine.rs` | The speech engine thread (dictation, refining, delivering the text) and recording control |
 | `src/audio.rs` | Microphone selection, capture and resampling to 16 kHz |
-| `src/output.rs` | Clipboard, Ctrl+V and Unicode keystrokes |
+| `src/output.rs` | Pasting with Ctrl+V and typing with Unicode keystrokes |
+| `src/clipboard.rs` | Copying text, saving and restoring the clipboard around a paste |
 | `src/hotkey.rs` | The global shortcut |
 | `src/sound.rs` | Start and stop sound cues |
 | `src/diagnostics.rs` | Log file, crash logger, message boxes |
@@ -119,6 +120,17 @@ When the selected standard model is not installed, the app shows no error. At st
 | Languages | `set_target_lang` with Nemotron's codes, e.g. `ja-JP` | `set_target_lang` with Unified's codes. `LANGUAGES` in `src/settings.rs` marks which family offers each language, and `model_language` maps a saved language the model does not offer to `auto`. |
 
 While refining, live typing is impossible, so `effective_output` (`src/settings.rs`) turns the output *Live* into *Paste*. The engine decides this when a dictation starts, so a settings change during a dictation cannot mix both. During refining `UiState::refining` is set: the bubble shows an accent border and dot, the ticker shows a pulsing *Refining the text...* (`REFINING_TEXT` in `src/ui/bubble.rs`) instead of the words and holds the words for afterwards, and the status line says the same.
+
+### Pasting without losing the clipboard
+
+`paste_text_to_target` (`src/output.rs`) leaves the clipboard as it found it:
+
+1. `save_clipboard` copies every format that is a block of global memory. Apps that render on request (e.g. Excel) have to produce all of them at that point. Formats with GDI handles (bitmap, metafiles, palette), owner-display formats and private formats are left out. A saved `CF_DIB` brings the bitmap back, because Windows synthesizes `CF_BITMAP` from it.
+2. `offer_paste_text` puts the text on the clipboard with **delayed rendering**: a null handle for `CF_UNICODETEXT`, which makes Windows send `WM_RENDERFORMAT` to the bubble window when an app reads it. If the app that opened the clipboard belongs to the target window's process (or opened it without a window), the engine thread is told that the target has read the text. A clipboard manager that reads first gets the text, but does not count as the target.
+3. Ctrl+V is sent. The engine thread waits for the read for up to two seconds, then another 100 ms for apps that read in several steps. Restoring earlier would make the target paste the saved content.
+4. `restore_clipboard` writes the saved formats back, unless another app has taken over the clipboard in the meantime.
+
+The text and the restored content carry `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0 and `Clipboard Viewer Ignore`, so neither becomes a new entry in the Windows clipboard history or a clipboard manager. UWP apps paste from another process than their frame window, so for them the wait runs into the two seconds. *Clipboard* and *Also copy to clipboard* still copy with `set_clipboard_text` and show up in the history like any copy.
 
 ### Model measurements
 
