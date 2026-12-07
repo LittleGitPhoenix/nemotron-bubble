@@ -17,8 +17,8 @@ ___
 
 | Feature | Description |
 | --- | --- |
-| **Push-to-talk** | One shortcut starts and stops dictation from any app. |
-| **Customizable shortcut** | Click *Global shortcut* on the *Settings* tab and press any combo (Ctrl / Alt / Shift + key). The default is `Ctrl+Space`. |
+| **Push-to-talk** | A shortcut starts and stops dictation from any app. |
+| **Profiles** | Save combinations of model, language, output and how a dictation ends, each with its own shortcut. Its shortcut selects a profile and starts dictating, even in the middle of another dictation. |
 | **Types as you speak** | The words appear at the cursor while you speak. The clipboard stays untouched. |
 | **Auto-stops on silence** | A forgotten recording does not run forever. It stops once neither sound nor words were detected for 15 s. The time can be changed. |
 | **Private and offline** | The speech models run locally. No accounts, no telemetry. The app only goes online to download a model or to look for a new version, and only when you ask for it. |
@@ -99,7 +99,7 @@ The main interface consists of three tabs to keep it compact. Click the bubble o
 
 > [!NOTE]
 >
-> The ✕ at the top right hides the window again and the app keeps running in the tray. Speech model, language and processing are also in the tray icon's right-click menu.
+> The ✕ at the top right hides the window again and the app keeps running in the tray. The profiles and processing are also in the tray icon's right-click menu, the profiles also in the bubble's.
 
 <table>
   <tr>
@@ -124,27 +124,45 @@ Recent dictations, newest first. The icon in front of each entry copies its text
 
 ### Dictation
 
-Everything about a dictation: where the model runs, which model, its options, where the text goes and how a dictation ends. The tab scrolls with the mouse wheel or the scrollbar.
+Everything about a dictation: the profiles, which model, its options, where the text goes and how a dictation ends. Everything below the profiles belongs to the selected profile. The tab scrolls with the mouse wheel or the scrollbar.
 
 
 
-#### Processing (GPU or CPU)
+#### Profiles
 
-Under **Processing** (also in the tray menu) choose where the model runs:
+A profile holds the speech model, the [options](#options), the [output](#output) and how a dictation [ends](#recording). One profile is always selected, and every change on this tab changes it right away. There is nothing to save.
 
-| Choice | Runs on |
+Each row shows:
+
+| Part | Meaning |
 | --- | --- |
-| **CPU** (default) | the processor |
-| **GPU** | DirectML, which works with any DirectX 12 graphics adapter including integrated ones |
-| **Auto** | the GPU if possible, otherwise the CPU |
+| Tag | The language of the profile, e.g. *EN*, *DE* or *AUT* for auto-detection. Two profiles with the same language get a digit, e.g. *EN2*. The bubble shows the tag of the selected profile. |
+| Name | Generated from the model and, for the multilingual models, the language, e.g. *Unified Multilingual · German*. Two profiles with the same name get the first setting that differs appended, identical copies a number. |
+| Summary | The output, refining, *Enter stops* and the auto-stop time. |
+| Shortcut | Click it and press the keys (Ctrl / Alt / Shift / Win + key). **Backspace** removes the shortcut, **Esc** keeps the old one. A shortcut of another profile is refused. |
+| ✕ | Removes the profile. The last profile cannot be removed. |
 
-Switching reloads the model. The line under *Speech model* shows the device in use. Each entry on the *History* tab shows the device and the processing time, so you can compare both on your machine. An integrated GPU is not necessarily faster than the CPU.
+The **+** at the right of the *Profiles* heading adds a copy of the selected profile without a shortcut and selects it. Change it from there.
+
+A profile's shortcut does everything at once:
+
+| When | The shortcut |
+| --- | --- |
+| No dictation runs | selects the profile and starts dictating. |
+| Its own dictation runs | stops it. |
+| The dictation of another profile runs | stops it and delivers its text, then selects this profile and starts dictating again. |
+
+When the profile needs another model, the model is loaded first. What you say meanwhile is kept and transcribed once the model is ready. The bubble names the new profile for a moment: its language in the narrow bubble, its full name in the ticker bubble.
+
+> [!TIP]
+>
+> On many keyboard layouts, Windows treats Ctrl + Alt as AltGr. A shortcut like Ctrl + Alt + Q then replaces a character such as `@`. The status line warns about that when you set such a shortcut.
 
 
 
 #### Speech model
 
-Pick the model in the list under **Speech model** (also in the tray menu). Each row shows the model's name at NVIDIA in color below the app's name, how the model works, its languages and whether it is downloaded. A model can be selected once its download has finished:
+Pick the model of the selected profile in the list under **Speech model**. Each row shows the model's name at NVIDIA in color below the app's name, how the model works, its languages and whether it is downloaded. A model can be selected once its download has finished:
 
 | Model | Hugging Face | Works | Languages |
 | --- | --- | --- | --- |
@@ -192,11 +210,10 @@ The options below the list belong to the selected model. Options it does not hav
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| **Language** | Multilingual models only (also in the tray menu). By default they infer the spoken language themselves. If you know it, set it here. NVIDIA's documentation says this is more accurate. The choice applies instantly, without reloading the model. The list shows the selected model's languages. | Auto-detect |
+| **Language** | Multilingual models only. By default they infer the spoken language themselves. If you know it, set it here. NVIDIA's documentation says this is more accurate. The choice applies instantly, without reloading the model. The list shows the selected model's languages. | Auto-detect |
 | **Refine on stop** | Unified models only. Transcribes the whole dictation again when you stop and uses that text. Live typing is not possible then, see [Output](#output). | On |
-| **Preload the model** | The model is loaded at startup and kept in memory, so the first dictation starts right away. Turn it off to keep about 2.5 GB of RAM free while you are not dictating. The model then loads when you start the first dictation. | On |
 
-The language is saved once for the app, not per model. If you pick a language the selected model does not offer, for example Polish and then Nemotron Multilingual, that model uses *Auto-detect* and the row says so. Switching back to a model that offers it restores it.
+The language is saved per profile, not per model. If you pick a language the selected model does not offer, for example Polish and then Nemotron Multilingual, that model uses *Auto-detect* and the row says so. Switching back to a model that offers it restores it.
 
 | Model | Languages |
 | --- | --- |
@@ -230,13 +247,12 @@ Typed text cannot be replaced by the refined one, so *Type live* is not availabl
 
 ### Settings
 
-The settings are grouped in four sections. The tab scrolls with the mouse wheel or the scrollbar.
+The settings are grouped in five sections. They apply to every profile. The tab scrolls with the mouse wheel or the scrollbar.
 
-#### Input
+#### Microphone
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
-| `Global shortcut` | Click it and press the new combo (Ctrl / Alt / Shift + key). | `Ctrl+Space` |
 | `Microphone` | The input device. *Windows default* follows the Windows sound settings, even while the app runs. | Windows default |
 
 #### Floating bubble
@@ -259,6 +275,15 @@ With *Bubble display* set to *Ticker*, the bubble is wider and the recognized wo
 | --- | --- | --- |
 | `Soft sound cues` | Short, quiet chimes at start and stop. | On |
 | `Animate the tray icon` | Lets the tray icon pulse while you speak. | On |
+
+#### Speech engine
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `Processing` | Where the model runs: *CPU* (the processor), *GPU* (DirectML, which works with any DirectX 12 graphics adapter including integrated ones) or *Auto* (the GPU if possible, otherwise the CPU). Switching reloads the model. Also in the tray menu. | CPU |
+| `Preload the model` | The model of the selected profile is loaded at startup and kept in memory, so the first dictation starts right away. Turn it off to keep about 2.5 GB of RAM free while you are not dictating. The model then loads when you start the first dictation. | On |
+
+The line under *Speech model* on the *Dictation* tab shows the device in use. Each entry on the *History* tab shows the device and the processing time, so you can compare both on your machine. An integrated GPU is not necessarily faster than the CPU.
 
 #### App
 
@@ -302,12 +327,24 @@ Right-click the tray icon to open it.
 | --- | --- |
 | Version | The installed version, for information only. |
 | **Update to x.y.z...** | Only while a new version is available. Opens the [update panel](#updates). |
-| **Start** / **Stop** | Starts or stops the dictation, like the shortcut. |
+| **Start** / **Stop** | Starts or stops the dictation with the selected profile. |
 | **Show / Hide Bubble** | Hides or shows the floating bubble until the next start. The *Show floating bubble* setting stays unchanged. |
-| **Speech model** ▸ | The same choice as on the [*Dictation*](#speech-model) tab. Locked while dictating. |
-| **Language** ▸ | The spoken language of the multilingual models, as on the [*Dictation*](#options) tab. It lists the languages of the selected model. |
-| **Processing** ▸ | CPU, GPU or Auto, as on the [*Dictation*](#processing-gpu-or-cpu) tab. |
+| **Profile: ...** ▸ | The profiles with their tags and shortcuts, the selected one checked. Picking one selects it, as on the [*Dictation*](#profiles) tab. Locked while dictating. |
+| **Processing** ▸ | CPU, GPU or Auto, as on the [*Settings*](#speech-engine) tab. |
 | **Quit** | Quits the app. |
+
+
+
+### Bubble menu
+
+Right-click the floating bubble to open it. The chip at the left of the bubble shows the tag of the selected profile, gray while idle and red while dictating.
+
+| Entry | Meaning |
+| --- | --- |
+| Profiles | The profiles with their tags and shortcuts, the selected one checked. Picking one selects it. Locked while dictating. |
+| **Start** / **Stop** | Starts or stops the dictation with the selected profile. |
+| **Open window** | Opens the application window next to the bubble. |
+| **Hide bubble** | Hides the bubble until the next start, like *Show / Hide Bubble* in the tray menu. |
 
 ___
 

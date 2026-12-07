@@ -10,11 +10,21 @@ ___
 📅 _2026-??-??_
 ✏️ _LittlePhoenix_
 
+### Added
+
+- Profiles. A profile holds the dictation settings (speech model, language, *Refine on stop*, output, *Also copy to clipboard*, *Enter stops recording*, *Auto-stop on silence*) and its own shortcut, so switching between e.g. English and German dictation is one key press. The new *Profiles* section at the top of the *Dictation* tab lists them. Exactly one profile is selected, and everything below the list belongs to it and changes it directly. The *+* next to the *Profiles* heading copies the selected profile, and the ✕ removes one (the last profile stays). Profiles are named after their model, plus the language for multilingual models, and get a short tag from their language (*EN*, *DE*, *AUT*). Microphone and processing are the same for all profiles.
+- Each profile can have its own shortcut. It starts a dictation with that profile, stops its own dictation, and during the dictation of another profile it stops that dictation, delivers its text and starts again with the new profile. What is said while the new model loads is kept and transcribed once it is ready. Backspace in the shortcut capture removes a profile's shortcut, and a shortcut that already belongs to another profile is refused.
+- A warning when a captured shortcut uses Ctrl + Alt with a key that types a character with AltGr on the current keyboard layout (e.g. Ctrl + Alt + Q types @ on a German keyboard), because the shortcut takes that character away.
+- The floating bubble shows the tag of the selected profile in place of the status dot, gray while idle and in the recording color while dictating. Switching the profile briefly shows its language (*Waveform* display) or its name (*Ticker* display) in the bubble.
+- A right-click on the floating bubble opens a menu with the profiles, *Start* or *Stop*, *Open window* and *Hide bubble*.
+
 ### Changed
 
+- The *Global shortcut* is replaced by the shortcuts of the profiles. An existing `settings.json` becomes one profile with the current settings and the current shortcut. The dictation settings are now saved in `profiles` and the selected one in `active_profile`.
+- The tray menu has a *Profile* submenu in place of *Speech model* and *Language*.
 - While the text is refined, the bubble in the *Waveform* display now also shows a gently pulsing *Refining* over its dimmed bars. The wider *Ticker* display keeps showing *Refining the text...*.
-- The section headings of the *Dictation* tab (*Processing*, *Speech model*, *Options*, *Output*, *Recording*) and of the newly grouped *Settings* tab are semibold, and green in the *Monokai* theme, so they stand out from the rows below them.
-- The *Settings* tab is grouped in four sections like the *Dictation* tab: *Input* (*Global shortcut*, *Microphone*), *Floating bubble* (*Show floating bubble*, *Bubble click opens window*, *Bubble position*, *Bubble display*, *Waveform animation*), *Feedback* (*Soft sound cues*, *Animate the tray icon*) and *App* (*Theme*, *Start with Windows*, *Check for updates automatically*, *Updates*).
+- The section headings of the *Dictation* tab (*Profiles*, *Speech model*, *Options*, *Output*, *Recording*) and of the newly grouped *Settings* tab are semibold, and green in the *Monokai* theme, so they stand out from the rows below them.
+- The *Settings* tab is grouped in five sections like the *Dictation* tab: *Microphone*, *Floating bubble* (*Show floating bubble*, *Bubble click opens window*, *Bubble position*, *Bubble display*, *Waveform animation*), *Feedback* (*Soft sound cues*, *Animate the tray icon*), *Speech engine* (*Processing* and *Preload the model*, both moved here from the *Dictation* tab) and *App* (*Theme*, *Start with Windows*, *Check for updates automatically*, *Updates*).
 
 ### Fixed
 

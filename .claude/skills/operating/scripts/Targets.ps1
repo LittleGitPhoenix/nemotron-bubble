@@ -3,11 +3,11 @@
 # UPDATE THIS TABLE WHENEVER THE LAYOUT CHANGES, then check each changed entry with a screenshot.
 #
 # The Dictation and Settings tabs scroll. Their entries are in content coordinates (the position at
-# scroll offset 0), and Invoke-Target.ps1 scrolls the tab to the top or bottom first. The rows of the
-# Dictation tab below the model list depend on the selected model and output (see
-# Get-DictationTargets), so Invoke-Target.ps1 computes them from the instance's settings.json.
+# scroll offset 0), and Invoke-Target.ps1 scrolls the tab to the top or bottom first. Everything on the
+# Dictation tab depends on the number of profiles and on the active profile's model and output (see
+# Get-DictationTargets), so Invoke-Target.ps1 computes it from the instance's settings.json.
 
-$script:SettingsTabMaxScroll = 259 # SETTINGS_CONTENT_BOTTOM (1039) - SETTINGS_VIEW_BOTTOM (780)
+$script:SettingsTabMaxScroll = 359 # SETTINGS_CONTENT_BOTTOM (1139) - SETTINGS_VIEW_BOTTOM (780)
 $script:ViewBottom = 780          # rows whose center lies below this need the tab scrolled down
 
 $script:Targets = [ordered]@{
@@ -28,77 +28,103 @@ $script:Targets = [ordered]@{
 	'Trash'                = @{ Tab = 'History'; X = 336; Y = 142 }
 	'Copy:First'           = @{ Tab = 'History'; X = 46; Y = 177 }
 
-	# Dictation tab, fixed part (content coordinates)
-	'Processing:CPU'       = @{ Tab = 'Dictation'; X = 92; Y = 192 }
-	'Processing:GPU'       = @{ Tab = 'Dictation'; X = 196; Y = 192 }
-	'Processing:Auto'      = @{ Tab = 'Dictation'; X = 300; Y = 192 }
-	'CheckForUpdates'      = @{ Tab = 'Dictation'; X = 277; Y = 250 }
+	# Dictation tab: the model notice is drawn in window coordinates and keeps the tab from scrolling.
 	'Notice:Close'         = @{ Tab = 'Dictation'; X = 348; Y = 614 } # the ✕ of the model notice (shown when the selected model is missing)
 
-	# Settings tab (content coordinates), in four sections (src/ui/application_window/settings_tab.rs).
-	# Input (heading 132): the shortcut row 178, the microphone row 227 with its button 44 px below.
-	'Shortcut'             = @{ Tab = 'Settings'; X = 277; Y = 200 } # starts or cancels the key capture
-	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 287 } # opens a popup menu
-	# Floating bubble (heading 327): rows from 373, the display button in row 520.
-	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 542 } # opens a popup menu
-	# App (heading 790): the theme row 836, switches 885 and 934, the Updates row 983.
-	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 858 } # opens a popup menu
-	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 1005 }
-	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 1013 } # opens the update panel while a version is available
+	# Settings tab (content coordinates), in five sections (src/ui/application_window/settings_tab.rs).
+	# Microphone (heading 132): the device button 44 px below the heading.
+	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 192 } # opens a popup menu
+	# Floating bubble (heading 232): rows from 278, the display button in row 425.
+	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 447 } # opens a popup menu
+	# Speech engine (heading 695): Processing 741 with its segments 44 px below, the Preload switch 827.
+	'Processing:CPU'       = @{ Tab = 'Settings'; X = 92; Y = 801 }
+	'Processing:GPU'       = @{ Tab = 'Settings'; X = 196; Y = 801 }
+	'Processing:Auto'      = @{ Tab = 'Settings'; X = 300; Y = 801 }
+	# App (heading 890): the theme row 936, switches 985 and 1034, the Updates row 1083.
+	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 958 } # opens a popup menu
+	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 1105 }
+	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 1113 } # opens the update panel while a version is available
 }
 
-# The model list of the Dictation tab: rows of 78 px from 278, in ModelChoice::ALL order. A click
-# left of the download button selects the model. The downloadable models have their button
-# (Download, Update, Resume, Retry, Cancel) at the right, 54 px below the row top.
-$modelNames = @('NemotronEnglish', 'NemotronMultilingual', 'UnifiedEnglish', 'UnifiedMultilingual', 'Predefined')
-for ($i = 0; $i -lt $modelNames.Count; $i++)
-{
-	$rowTop = 278 + 78 * $i
-	$script:Targets["Model:$($modelNames[$i])"] = @{ Tab = 'Dictation'; X = 120; Y = $rowTop + 20 }
-	if ($i -lt 4)
-	{
-		$script:Targets["Download:$($modelNames[$i])"] = @{ Tab = 'Dictation'; X = 324; Y = $rowTop + 54 }
-	}
-}
-
-# The bubble position picker (96 x 42 px at 256,474 in the row at 471, cells of 32 x 18 px), in
+# The bubble position picker (96 x 42 px at 256,379 in the row at 376, cells of 32 x 18 px), in
 # BubblePosition::ALL order: the top row left to right, then the bottom row.
 $spotNames = @('TopLeft', 'TopCenter', 'TopRight', 'BottomLeft', 'BottomCenter', 'BottomRight')
 for ($i = 0; $i -lt $spotNames.Count; $i++)
 {
-	$script:Targets["BubblePosition:$($spotNames[$i])"] = @{ Tab = 'Settings'; X = 272 + 32 * ($i % 3); Y = 483 + 18 * [Math]::Floor($i / 3) }
+	$script:Targets["BubblePosition:$($spotNames[$i])"] = @{ Tab = 'Settings'; X = 272 + 32 * ($i % 3); Y = 388 + 18 * [Math]::Floor($i / 3) }
 }
 
 # The switches of the Settings tab with their row tops (SETTINGS_TAB_TOGGLES), switch center
 # 22 px below the row top.
 $toggleRows = [ordered]@{
-	'FloatingBubble'         = 373
-	'BubbleClickOpensWindow' = 422
-	'Waveform'               = 569
-	'Sounds'                 = 678
-	'TrayAnimation'          = 727
-	'StartWithWindows'       = 885
-	'AutoUpdate'             = 934
+	'FloatingBubble'         = 278
+	'BubbleClickOpensWindow' = 327
+	'Waveform'               = 474
+	'Sounds'                 = 583
+	'TrayAnimation'          = 632
+	'Preload'                = 827
+	'StartWithWindows'       = 985
+	'AutoUpdate'             = 1034
 }
 foreach ($toggle in $toggleRows.GetEnumerator())
 {
 	$script:Targets["Toggle:$($toggle.Key)"] = @{ Tab = 'Settings'; X = 329; Y = $toggle.Value + 22 }
 }
 
-# The rows of the Dictation tab below the model list, as dictation_layout() places them for the
-# settings in $Settings (the parsed settings.json, missing keys take the app's defaults). Returns
-# the targets and the tab's maximum scroll offset.
+# The Dictation tab as dictation_layout() places it for the settings in $Settings (the parsed
+# settings.json, missing keys take the app's defaults): the profile rows, the model list and the rows
+# below it, which follow the active profile. Returns the targets and the tab's maximum scroll offset.
 function Get-DictationTargets($Settings)
 {
-	$model = if ($Settings.model) { $Settings.model } else { 'english' }
-	$output = if ($Settings.output) { $Settings.output } else { 'live' }
-	$refineOnStop = if ($null -ne $Settings.refine_on_stop) { [bool]$Settings.refine_on_stop } else { $true }
+	# The active profile holds the dictation settings. A settings.json from before profiles (or one
+	# written by Start-Nemotron -Settings for a first start) has them at the top level.
+	$profiles = @($Settings.profiles | Where-Object { $_ })
+	$active = $Settings
+	if ($profiles.Count -gt 0)
+	{
+		$index = [Math]::Min([int]$Settings.active_profile, $profiles.Count - 1)
+		$active = $profiles[$index]
+	}
+	$profileCount = [Math]::Max(1, $profiles.Count)
+	$model = if ($active.model) { $active.model } else { 'english' }
+	$output = if ($active.output) { $active.output } else { 'live' }
+	$refineOnStop = if ($null -ne $active.refine_on_stop) { [bool]$active.refine_on_stop } else { $true }
 	# Predefined shows the language row unless its folder holds an English model, assumed here.
 	$multilingual = $model -in @('multilingual', 'unified-multilingual', 'predefined')
 	$unified = $model -in @('unified-english', 'unified-multilingual')
 
 	$targets = [ordered]@{}
-	$y = 682 + 46 # options_top (model rows bottom 668 + 14) plus the heading
+	# Profiles: rows of 54 px from 178. A click on the name selects the profile, the chip at the
+	# right of the summary line captures its shortcut, the ✕ on the name line removes it (only shown
+	# with more than one profile). The + at the right of the Profiles heading adds one.
+	for ($i = 0; $i -lt $profileCount; $i++)
+	{
+		$rowTop = 178 + 54 * $i
+		$targets["Profile:$($i + 1)"] = @{ Tab = 'Dictation'; X = 150; Y = $rowTop + 17 }
+		$targets["Profile:$($i + 1):Shortcut"] = @{ Tab = 'Dictation'; X = 320; Y = $rowTop + 38 }
+		$targets["Profile:$($i + 1):Delete"] = @{ Tab = 'Dictation'; X = 335; Y = $rowTop + 16 }
+	}
+	$targets['NewProfile'] = @{ Tab = 'Dictation'; X = 335; Y = 142 }
+
+	# The model list: the section is $shift below 230, rows of 78 px from 48 px below its top, in
+	# ModelChoice::ALL order. A click left of the download button selects the model. The downloadable
+	# models have their button (Download, Update, Resume, Retry, Cancel) 54 px below the row top.
+	$shift = 178 + 54 * $profileCount + 14 - 230
+	$targets['CheckForUpdates'] = @{ Tab = 'Dictation'; X = 277; Y = 250 + $shift }
+	$modelNames = @('NemotronEnglish', 'NemotronMultilingual', 'UnifiedEnglish', 'UnifiedMultilingual', 'Predefined')
+	for ($i = 0; $i -lt $modelNames.Count; $i++)
+	{
+		$rowTop = 278 + $shift + 78 * $i
+		$targets["Model:$($modelNames[$i])"] = @{ Tab = 'Dictation'; X = 120; Y = $rowTop + 20 }
+		if ($i -lt 4)
+		{
+			$targets["Download:$($modelNames[$i])"] = @{ Tab = 'Dictation'; X = 324; Y = $rowTop + 54 }
+		}
+	}
+
+	# Options (only with a language or refining), Output and Recording below the model list.
+	$optionsTop = 278 + $shift + 5 * 78 + 14
+	$y = $optionsTop + 46
 	if ($multilingual)
 	{
 		$targets['Language'] = @{ Tab = 'Dictation'; X = 282; Y = $y + 22 } # opens a popup menu
@@ -109,9 +135,7 @@ function Get-DictationTargets($Settings)
 		$targets['Toggle:Refine'] = @{ Tab = 'Dictation'; X = 329; Y = $y + 22 }
 		$y += 49
 	}
-	$targets['Toggle:Preload'] = @{ Tab = 'Dictation'; X = 329; Y = $y + 22 }
-	$y += 49
-	$outputTop = $y + 14
+	$outputTop = if ($multilingual -or $unified) { $y + 14 } else { $optionsTop }
 	$targets['Output:Live'] = @{ Tab = 'Dictation'; X = 92; Y = $outputTop + 60 }
 	$targets['Output:Paste'] = @{ Tab = 'Dictation'; X = 196; Y = $outputTop + 60 }
 	$targets['Output:Clipboard'] = @{ Tab = 'Dictation'; X = 300; Y = $outputTop + 60 }

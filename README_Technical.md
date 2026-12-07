@@ -22,7 +22,8 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/audio.rs` | Microphone selection, capture and resampling to 16 kHz |
 | `src/output.rs` | Pasting with Ctrl+V and typing with Unicode keystrokes |
 | `src/clipboard.rs` | Copying text, saving and restoring the clipboard around a paste |
-| `src/hotkey.rs` | The global shortcut |
+| `src/profile.rs` | Profiles: the data, generated names, tags and summaries, selecting, adding and removing, and the shortcut of each profile (registration and the start, stop and switch logic) |
+| `src/hotkey.rs` | Shortcut labels, capturing a profile's shortcut (with the AltGr check) and the Enter hotkey while dictating |
 | `src/sound.rs` | Start and stop sound cues |
 | `src/diagnostics.rs` | Log file, crash logger, message boxes |
 | `src/util.rs` | Small Win32 helpers |
@@ -249,6 +250,14 @@ A few developer settings help with testing and are meant for developers only. Th
 | Key | Purpose | Default |
 | --- | --- | --- |
 | `record_audio` | Saves the audio of every dictation, as the speech model received it (16 kHz, mono, 16-bit), to `recordings\<date>_<time>.wav` next to the exe, with the transcript as `.txt` beside it. Correcting the `.txt` turns the pair into a reference for comparing speech models. The files stay on the PC. Nothing deletes them, so remove them yourself when they are no longer needed. Read at the start of each dictation. | `false` |
+
+### Profiles
+
+The dictation settings live in the list `profiles`, and `active_profile` is the index of the selected one. A profile has the keys `model`, `language`, `refine_on_stop`, `output`, `also_copy_to_clipboard`, `enter_stops_recording`, `silence_auto_stop_secs` and `shortcut` (`{ "mods": 3, "vk": 68 }` with the `MOD_*` flags and the virtual key of `RegisterHotKey`, or `null`).
+
+In memory, `AppSettings` keeps the values of the selected profile in its flat fields of the same names, so the code that reads or changes a setting works on the selected profile without knowing about profiles. `save_settings` writes them back into the profile, and they are not written at the top level. A settings.json from 1.2.0 or earlier has them at the top level and no `profiles`. It becomes one profile with these values, and its `hotkey_mods` and `hotkey_vk` become that profile's shortcut.
+
+Each profile with a shortcut registers its own hotkey (id `PROFILE_HOTKEY_BASE` plus the index). A shortcut pressed during the dictation of another profile sends *Stop*, then the model change (*Unload*, *Preload*) or the language, then *Start* to the engine thread, which handles them in order. A dictation keeps the settings it started with, so its text is delivered as its own profile says. *Start* goes to the engine before the microphone audio is let through, and the engine queue holds about 40 s of audio, so what is said while the new model loads waits in the queue and is transcribed once the model is ready.
 
 ### Start with Windows
 

@@ -14,6 +14,7 @@ mod history;
 mod hotkey;
 mod model;
 mod output;
+mod profile;
 mod settings;
 mod sound;
 mod ui;
@@ -31,6 +32,7 @@ use history::*;
 use hotkey::*;
 use model::*;
 use output::*;
+use profile::*;
 use settings::*;
 use sound::*;
 use ui::*;
@@ -93,11 +95,11 @@ use windows_sys::Win32::UI::Controls::{
     TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyNameTextW, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    GetAsyncKeyState, GetKeyNameTextW, GetKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
     MOD_SHIFT, MOD_WIN, MapVirtualKeyW, RegisterHotKey, ReleaseCapture, SendInput, SetCapture,
-    SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN,
-    VK_SHIFT, VK_SPACE,
+    SetFocus, TME_LEAVE, TRACKMOUSEEVENT, ToUnicodeEx, TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL,
+    VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -146,6 +148,9 @@ pub(crate) struct UiState {
     pub(crate) current_level: f32,
     pub(crate) last_voice: Instant,
     /// The recognized words the ticker display of the bubble shows.
+    /// When the active profile last changed. The bubble shows its name for
+    /// `PROFILE_NOTICE_DURATION` afterwards.
+    pub(crate) profile_notice: Option<Instant>,
     pub(crate) ticker: Ticker,
 }
 
@@ -165,6 +170,8 @@ pub(crate) struct AppState {
     /// The callout of the model notice as last painted, so clicks on it do not reach the controls below.
     pub(crate) model_notice_callout: Mutex<Option<RectI>>,
     pub(crate) capturing_hotkey: AtomicBool,
+    /// The profile whose shortcut is captured while `capturing_hotkey` is set.
+    pub(crate) capture_profile: AtomicUsize,
     /// Active tab of the application window (TAB_HISTORY / TAB_MODEL / TAB_SETTINGS).
     pub(crate) settings_tab: AtomicUsize,
     /// Scroll offset (px) of the Settings tab.
@@ -260,7 +267,11 @@ pub(crate) fn run_app() -> Result<()> {
     let history = load_history(settings.history_limit);
     let initial_status = ready_status(&settings);
 
-    let (engine_tx, engine_rx) = bounded::<EngineCommand>(256);
+    // Room for about 40 s of microphone audio (blocks of about 10 ms), which waits
+    // here while a dictation loads its model.
+    // Room for about 40 s of microphone audio (blocks of about 10 ms), which waits
+    // here while a dictation loads its model.
+    let (engine_tx, engine_rx) = bounded::<EngineCommand>(4096);
     let app = Arc::new(AppState {
         engine_tx,
         recording: Arc::new(AtomicBool::new(false)),
@@ -273,6 +284,7 @@ pub(crate) fn run_app() -> Result<()> {
         copied_flash: Mutex::new(None),
         model_notice_callout: Mutex::new(None),
         capturing_hotkey: AtomicBool::new(false),
+        capture_profile: AtomicUsize::new(0),
         settings_tab: AtomicUsize::new(TAB_HISTORY),
         settings_scroll: AtomicI32::new(0),
         dictation_scroll: AtomicI32::new(0),
@@ -296,6 +308,7 @@ pub(crate) fn run_app() -> Result<()> {
             current_level: 0.0,
             last_voice: Instant::now(),
             ticker: Ticker::default(),
+            profile_notice: None,
         }),
     });
 

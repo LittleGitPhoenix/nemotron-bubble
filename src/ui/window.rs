@@ -84,14 +84,10 @@ pub(crate) unsafe fn run_window(app: Arc<AppState>) -> Result<()> {
         ShowWindow(application_window_hwnd, SW_HIDE);
     }
 
-    let snapshot = settings_snapshot(&app);
-    if !register_global_hotkey(hwnd, snapshot.hotkey_mods, snapshot.hotkey_vk) {
-        log_error(&format!(
-            "Global shortcut (mods=0x{:x}, vk=0x{:x}) is already taken by another app.",
-            snapshot.hotkey_mods, snapshot.hotkey_vk
-        ));
+    let taken = register_profile_hotkeys(&app);
+    if !taken.is_empty() {
         update_ui(&app, |ui| {
-            ui.status = "The shortcut is taken by another app. Choose another.".to_string();
+            ui.status = format!("{} is taken by another app. Choose another.", taken.join(", "));
         });
     }
 
@@ -140,7 +136,11 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         }
         WM_HOTKEY => {
             match wparam as i32 {
-                HOTKEY_ID => toggle_recording(),
+                id if profile_of_hotkey(id).is_some() => {
+                    if let (Some(app), Some(index)) = (APP.get(), profile_of_hotkey(id)) {
+                        profile_shortcut_pressed(app, index);
+                    }
+                }
                 ENTER_HOTKEY_ID => {
                     if let Some(app) = APP.get() {
                         if app.recording.load(Ordering::SeqCst) {
@@ -210,6 +210,13 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 } else {
                     handle_click(x, y);
                 }
+            }
+            0
+        }
+        // A right-click on the bubble opens its menu. The tray icon sends its clicks as WM_TRAYICON.
+        WM_RBUTTONUP => {
+            if !is_application_window(hwnd) {
+                show_bubble_menu(hwnd);
             }
             0
         }
@@ -293,7 +300,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                     KillTimer(hwnd, ANIM_TIMER_ID);
                     KillTimer(hwnd, MIC_RETRY_TIMER_ID);
                     KillTimer(hwnd, UPDATE_TIMER_ID);
-                    UnregisterHotKey(hwnd, HOTKEY_ID);
+                    unregister_profile_hotkeys(app);
                     remove_tray_icon(hwnd);
                     PostQuitMessage(0);
                 }
@@ -313,9 +320,10 @@ pub(crate) fn handle_command(command: usize) {
                 open_update_panel(app, WindowOrigin::Tray);
             }
         }
-        id if (IDM_MODEL_BASE..IDM_MODEL_BASE + ModelChoice::ALL.len()).contains(&id) => {
+        IDM_OPEN_WINDOW => show_application_window(WindowOrigin::Bubble),
+        id if (IDM_PROFILE_BASE..IDM_LANG_BASE).contains(&id) => {
             if let Some(app) = APP.get() {
-                select_model(app, ModelChoice::ALL[id - IDM_MODEL_BASE]);
+                select_profile(app, id - IDM_PROFILE_BASE);
             }
         }
         id if (IDM_LANG_BASE..IDM_LANG_BASE + LANGUAGES.len()).contains(&id) => {

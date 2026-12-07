@@ -82,7 +82,7 @@ if ($Settings)
 $values['start_with_windows'] = $false
 # UTF-8 without a byte order mark, the same way the app writes it. The app also accepts a BOM,
 # but older builds rejected one and fell back to their defaults (start_with_windows = true).
-[System.IO.File]::WriteAllText($settingsPath, ($values | ConvertTo-Json), (New-Object System.Text.UTF8Encoding $false))
+[System.IO.File]::WriteAllText($settingsPath, ($values | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
 
 # Models: the app also searches models\ in its working directory (find_model_dir), so the test
 # copy simply starts in the folder that holds the user's models. Nothing is linked or copied.

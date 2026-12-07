@@ -47,6 +47,8 @@ pub(crate) struct Theme {
     /// "A newer version is available" lines.
     pub(crate) info_text: Rgb,
     pub(crate) success_text: Rgb,
+    /// Icons that add something, like the + of the Profiles section.
+    pub(crate) add_icon: Rgb,
     pub(crate) error_text: Rgb,
     /// The ✕ in the window header.
     pub(crate) close_glyph: Rgb,
@@ -54,6 +56,9 @@ pub(crate) struct Theme {
     pub(crate) icon_glyph: Rgb,
     /// The copy glyph in front of a history entry.
     pub(crate) copy_glyph: Rgb,
+    /// The tag of a profile on the Dictation tab and in the menus: fill and label.
+    pub(crate) tag_fill: Rgb,
+    pub(crate) tag_text: Rgb,
 
     // --- controls ---
     pub(crate) button: Gradient,
@@ -103,6 +108,9 @@ pub(crate) struct Theme {
     /// The gap that separates the slash of the "no microphone" glyph from the glyph.
     pub(crate) pill_gap: Rgb,
     pub(crate) status_idle: Rgb,
+    /// The tag of the active profile in the status chip of the bubble, on
+    /// `status_idle` or `recording`.
+    pub(crate) bubble_tag_text: Rgb,
     /// The recording dot of the bubble and the tray icon, and the start glyph.
     pub(crate) recording: Rgb,
     pub(crate) recording_hot: Rgb,
@@ -162,10 +170,13 @@ pub(crate) const CLASSIC: Theme = Theme {
     link_text: (110, 162, 255),
     info_text: (130, 176, 255),
     success_text: (110, 200, 140),
+    add_icon: (110, 162, 255),
     error_text: (240, 128, 128),
     close_glyph: (205, 212, 224),
     icon_glyph: (214, 220, 230),
     copy_glyph: (150, 160, 176),
+    tag_fill: (196, 212, 236),
+    tag_text: (22, 28, 38),
 
     button: ((60, 66, 78), (47, 52, 62)),
     button_primary: ((98, 152, 250), (62, 116, 238)),
@@ -201,6 +212,7 @@ pub(crate) const CLASSIC: Theme = Theme {
     pill_sheen_alpha: 0.05,
     pill_gap: (36, 40, 49),
     status_idle: (104, 112, 126),
+    bubble_tag_text: (255, 255, 255),
     recording: (255, 92, 92),
     recording_hot: (255, 120, 120),
     mic_missing: (255, 179, 71),
@@ -266,10 +278,13 @@ pub(crate) const MONOKAI: Theme = Theme {
     link_text: MONOKAI_BLUE,
     info_text: MONOKAI_PURPLE,
     success_text: MONOKAI_GREEN,
+    add_icon: MONOKAI_GREEN,
     error_text: MONOKAI_BERRY,
     close_glyph: MONOKAI_FOREGROUND,
     icon_glyph: MONOKAI_FOREGROUND,
     copy_glyph: MONOKAI_PREPROCESSOR,
+    tag_fill: MONOKAI_SAND,
+    tag_text: MONOKAI_BACKGROUND,
 
     button: flat(MONOKAI_SELECTION),
     button_primary: flat(MONOKAI_BLUE),
@@ -305,6 +320,7 @@ pub(crate) const MONOKAI: Theme = Theme {
     pill_sheen_alpha: 0.0,
     pill_gap: MONOKAI_BACKGROUND,
     status_idle: MONOKAI_LINE_NUMBER,
+    bubble_tag_text: MONOKAI_FOREGROUND,
     recording: MONOKAI_BERRY,
     recording_hot: MONOKAI_BERRY,
     mic_missing: MONOKAI_ORANGE,
@@ -393,6 +409,10 @@ mod tests {
             let fill = (middle(top_r, bottom_r), middle(top_g, bottom_g), middle(top_b, bottom_b));
             assert!(contrast(theme.button_primary_text, fill) >= 3.0, "{name}: primary button label is hard to read.");
             assert!(contrast(theme.badge_text, theme.notice_accent) >= 3.0, "{name}: notice badge label is hard to read.");
+            assert!(contrast(theme.tag_text, theme.tag_fill) >= 7.0, "{name}: profile tag is hard to read.");
+            for chip in [theme.status_idle, theme.recording] {
+                assert!(contrast(theme.bubble_tag_text, chip) >= 3.0, "{name}: tag in the bubble is hard to read.");
+            }
         }
     }
 }

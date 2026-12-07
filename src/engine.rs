@@ -184,6 +184,10 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
     // mix live typing and refining.
     let mut refining = false;
     let mut record_audio = false;
+    // The settings of the running dictation. A profile shortcut pressed during it
+    // selects another profile before this dictation is finished, so its output must
+    // not follow the settings of the new profile.
+    let mut dictation_settings = settings_snapshot(&app);
     // Set after a failed background preload so that unrelated settings toggles
     // (each of which re-sends Preload) don't pop the same error dialog again.
     // Cleared by a model switch (Unload); an explicit Start always retries.
@@ -269,6 +273,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 if let Some(model) = model.as_mut() {
                     let settings = settings_snapshot(&app);
                     refining = settings.refine_on_stop && model.traits().can_refine();
+                    dictation_settings = settings.clone();
                     record_audio = settings.record_audio;
                     dictation.start(model, refining || record_audio);
                     active = true;
@@ -289,9 +294,9 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                     continue;
                 };
 
+                let settings = &dictation_settings;
                 let result = dictation.push_audio(model, &samples, |text| {
-                    let settings = settings_snapshot(&app);
-                    let live_type = effective_output(&settings, refining) == OutputMode::Live;
+                    let live_type = effective_output(settings, refining) == OutputMode::Live;
                     // Type the new words directly via Unicode keystrokes, so the
                     // clipboard stays untouched until the final stop.
                     let type_result = if live_type {
@@ -331,15 +336,16 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 }
             }
             Ok(EngineCommand::Stop) => {
-                app.recording.store(false, Ordering::SeqCst);
+                // `stop_recording` has cleared `app.recording` already. It may be set
+                // again by now, for the next dictation of a profile switch.
                 // Enter-to-stop wants a near-instant finish, so skip the extra
                 // silence-flush passes (they only squeeze out a touch more tail).
                 let fast = app.enter_pending.load(Ordering::SeqCst);
                 if active {
                     active = false;
                     if let Some(model) = model.as_mut() {
-                        let settings = settings_snapshot(&app);
-                        let output = effective_output(&settings, refining);
+                        let settings = &dictation_settings;
+                        let output = effective_output(settings, refining);
                         let flush_passes = if fast { 0 } else { 3 };
                         let finished = dictation.finish(model, flush_passes, |text| {
                             if output == OutputMode::Live {
@@ -375,10 +381,10 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                             "No speech detected.".to_string()
                         } else {
                             add_history(&app, final_text.clone(), stats);
-                            deliver_text(&app, &settings, output, &final_text)
+                            deliver_text(&app, settings, output, &final_text)
                         };
                         update_ui(&app, |ui| {
-                            ui.recording = false;
+                            ui.recording = app.recording.load(Ordering::SeqCst);
                             ui.refining = false;
                             ui.status = final_status;
                         });
@@ -386,7 +392,7 @@ pub(crate) fn run_engine(rx: Receiver<EngineCommand>, app: Arc<AppState>) {
                 } else {
                     let status = ready_status(&settings_snapshot(&app));
                     update_ui(&app, |ui| {
-                        ui.recording = false;
+                        ui.recording = app.recording.load(Ordering::SeqCst);
                         ui.status = status;
                     });
                 }
@@ -422,9 +428,11 @@ pub(crate) fn start_recording(app: &Arc<AppState>) {
         return;
     }
     remember_target_window(app);
-    app.recording.store(true, Ordering::SeqCst);
     app.enter_pending.store(false, Ordering::SeqCst);
+    // Start goes first, so the engine queues the microphone audio behind it and
+    // keeps it while the model loads, instead of dropping it before the start.
     let _ = app.engine_tx.send(EngineCommand::Start);
+    app.recording.store(true, Ordering::SeqCst);
     update_ui(app, |ui| {
         ui.recording = true;
         ui.visible = true;

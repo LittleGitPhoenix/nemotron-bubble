@@ -4,7 +4,8 @@
 .DESCRIPTION
 	Popup menus block the app until they close, and they are driven by keys: -Index n presses Down n times and Enter.
 	The first Down highlights the first entry, separators are skipped. Take a screenshot with -Screen first to count.
-	-Cancel closes the menu with Escape. -Tray opens the tray icon's right-click menu first.
+	-Cancel closes the menu with Escape. -Tray opens the tray icon's right-click menu first, -Bubble the bubble's
+	right-click menu (the profiles, Start or Stop, Open window, Hide bubble).
 	Submenus (in the tray menu) open with -Right after the Downs, then -SubIndex picks inside the submenu.
 #>
 param
@@ -14,7 +15,8 @@ param
 	[switch]$Right,
 	[int]$SubIndex,
 	[switch]$Cancel,
-	[switch]$Tray
+	[switch]$Tray,
+	[switch]$Bubble
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_Common.ps1"
@@ -34,6 +36,14 @@ if ($Tray)
 	[NemoNative]::PostMessageW($main, $script:WM_TRAYICON, [IntPtr]0, [IntPtr]$script:WM_RBUTTONUP) | Out-Null
 	Start-Sleep -Milliseconds 500
 	if (-not $Index -and -not $Cancel) { 'tray menu open'; return }
+}
+if ($Bubble)
+{
+	# A right-click in the middle of the pill.
+	$bubbleWindow = Get-NemoWindow $ProcessId 'Bubble'
+	[NemoNative]::PostMessageW($bubbleWindow, $script:WM_RBUTTONUP, [IntPtr]0, (Get-MakeLParam 70 37)) | Out-Null
+	Start-Sleep -Milliseconds 500
+	if (-not $Index -and -not $Cancel) { 'bubble menu open'; return }
 }
 
 $menus = Get-NemoMenus $ProcessId

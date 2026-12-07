@@ -24,6 +24,10 @@ const STATUS_DOT_CX: f32 = 15.0;
 const STATUS_DOT_R: f32 = 4.5;
 const WAVE_LEFT_INSET: f32 = STATUS_DOT_CX + STATUS_DOT_R + 6.0;
 const WAVE_RIGHT_INSET: f32 = 12.0;
+// The tag of the active profile replaces the status dot: a chip with rounded ends,
+// starting this far right of the pill's left edge. The bars and texts start right of it.
+const TAG_CHIP_LEFT: f32 = 7.0;
+const TAG_CHIP_H: f32 = 18.0;
 
 // Ticker: the text runs from right of the status dot to shortly before the pill's
 // right edge and fades out softly at both ends.
@@ -62,6 +66,20 @@ pub(crate) fn current_display() -> BubbleDisplay {
     APP.get()
         .map(|app| settings_snapshot(app).bubble_display)
         .unwrap_or_default()
+}
+
+/// Width of the chip with the profile tag `tag`.
+fn tag_chip_width(tag: &str) -> f32 {
+    (unsafe { text_width_in(badge_font(), tag) } + 10).max(TAG_CHIP_H as i32) as f32
+}
+
+/// The right end of the status mark in pill coordinates: the tag chip, or the dot
+/// without a tag.
+fn status_mark_right(tag: Option<&str>) -> f32 {
+    match tag {
+        Some(tag) => TAG_CHIP_LEFT + tag_chip_width(tag),
+        None => STATUS_DOT_CX + STATUS_DOT_R,
+    }
 }
 
 /// Bars for a pill of `pill_width`, at the same spacing as the 18 bars of the waveform pill.
@@ -390,6 +408,7 @@ pub(crate) fn advance_ticker(app: &Arc<AppState>, display: BubbleDisplay) -> boo
     let now = Instant::now();
     let mut ui = lock_ui(app);
     let (recording, refining) = (ui.recording, ui.refining);
+    let switched = ui.profile_notice.is_some_and(|at| at.elapsed() < PROFILE_NOTICE_DURATION);
     let ticker = &mut ui.ticker;
     let elapsed = ticker
         .last_tick
@@ -442,8 +461,9 @@ pub(crate) fn advance_ticker(app: &Arc<AppState>, display: BubbleDisplay) -> boo
         }
     }
 
-    // While refining, the ticker shows REFINING_TEXT over the dimmed waveform instead.
-    let target = if ticker.text.is_empty() && !refining { 1.0 } else { TICKER_WAVE_STRENGTH };
+    // While refining or after a profile switch, the ticker shows its own text over the
+    // dimmed waveform instead.
+    let target = if ticker.text.is_empty() && !refining && !switched { 1.0 } else { TICKER_WAVE_STRENGTH };
     ticker.wave_strength += (target - ticker.wave_strength) * (dt / 0.25).min(1.0);
     if (ticker.wave_strength - target).abs() < 0.005 {
         ticker.wave_strength = target;
@@ -491,12 +511,15 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
     };
     let settings = settings_snapshot(app);
     let display = settings.bubble_display;
-    let (waveform, recording, refining, mic_missing, ticker) = {
+    let labels = profile_labels(&settings);
+    let tag = labels.tags.get(labels.active).map(String::as_str);
+    let (waveform, recording, refining, mic_missing, ticker, switched_at) = {
         let ui = lock_ui(app);
         let ticker = &ui.ticker;
-        // The ticker shows the words. While refining, both displays show the refining
-        // text instead, see below.
-        let ticker_text = (display == BubbleDisplay::Ticker && !ui.refining && !ticker.text.is_empty())
+        let switched_at = ui.profile_notice.filter(|at| at.elapsed() < PROFILE_NOTICE_DURATION);
+        // The ticker shows the words. While refining or right after a profile switch,
+        // both displays show a text of their own instead, see below.
+        let ticker_text = (display == BubbleDisplay::Ticker && !ui.refining && switched_at.is_none() && !ticker.text.is_empty())
             .then(|| (ticker.text.clone(), ticker.shown, ticker.alpha(Instant::now())));
         (
             ui.waveform.clone(),
@@ -504,8 +527,19 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
             ui.refining,
             ui.mic_error.is_some(),
             (ticker_text, ticker.wave_strength),
+            switched_at,
         )
     };
+    // After a switch the new profile shows for a moment: its language in the narrow
+    // pill, its name in the ticker pill. It fades out at the end. Refining comes first.
+    let profile_text = switched_at.filter(|_| !refining).map(|at| {
+        let text = match display {
+            BubbleDisplay::Waveform => profile_language_label(&settings),
+            BubbleDisplay::Ticker => labels.names[labels.active].clone(),
+        };
+        let left = PROFILE_NOTICE_DURATION.saturating_sub(at.elapsed()).as_secs_f32();
+        (text, (left / 0.3).min(1.0))
+    });
     let (ticker_text, ticker_wave_strength) = ticker;
     // The refining text is centred in the pill and pulses gently.
     let refining_text_alpha = if refining {
@@ -523,7 +557,7 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
     // refining text covers them.
     let wave_strength = match display {
         BubbleDisplay::Ticker => ticker_wave_strength,
-        BubbleDisplay::Waveform if refining => TICKER_WAVE_STRENGTH,
+        BubbleDisplay::Waveform if refining || profile_text.is_some() => TICKER_WAVE_STRENGTH,
         BubbleDisplay::Waveform => 1.0,
     };
     let update_pending = pending_update_version(app).is_some();
@@ -543,13 +577,16 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
         wave_enabled: settings.waveform_enabled,
         mic_missing: mic_missing && !recording,
         wave_strength,
+        tag,
     };
     paint_bubble_into(canvas.pixels(), width, height, 0.0, 0.0, &look);
     if let Some((text, shown, alpha)) = ticker_text {
-        draw_ticker_text(canvas.pixels(), width, height, &text, shown, alpha);
+        draw_ticker_text(canvas.pixels(), width, height, &text, shown, alpha, tag);
     }
     if let Some(alpha) = refining_text_alpha {
-        draw_refining_text(canvas.pixels(), width, height, display, alpha);
+        draw_refining_text(canvas.pixels(), width, height, display, alpha, tag);
+    } else if let Some((text, alpha)) = &profile_text {
+        draw_centred_text(canvas.pixels(), width, height, text, display, *alpha, tag);
     }
     {
         let buf = canvas.pixels();
@@ -566,20 +603,30 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
 
 /// Draw the ticker text into the bubble buffer: `text` scrolled in by `shown` pixels,
 /// so it ends at `ticker_text_end` once `shown` is its full width, over a dark halo,
-/// faded out at both edges of the text area and drawn with `alpha`.
-pub(crate) fn draw_ticker_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, shown: f32, alpha: f32) {
-    let area = TextArea::in_pill(TICKER_PILL_W, TICKER_EDGE_FADE);
+/// faded out at both edges of the text area and drawn with `alpha`. The area starts
+/// right of the chip of `tag`.
+pub(crate) fn draw_ticker_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, shown: f32, alpha: f32, tag: Option<&str>) {
+    let area = TextArea::in_pill(TICKER_PILL_W, TICKER_EDGE_FADE, tag);
     draw_bubble_text(buf, cw, ch, text, ticker_text_end() - shown, &area, alpha);
 }
 
-/// Draw the refining text of `display` centred on its pill, with `alpha`. It does not
-/// move, so it needs no fades at the edges.
-pub(crate) fn draw_refining_text(buf: &mut [u32], cw: i32, ch: i32, display: BubbleDisplay, alpha: f32) {
-    let text = refining_text(display);
+/// Draw the refining text of `display` centred in the bubble, with `alpha`.
+pub(crate) fn draw_refining_text(buf: &mut [u32], cw: i32, ch: i32, display: BubbleDisplay, alpha: f32, tag: Option<&str>) {
+    draw_centred_text(buf, cw, ch, refining_text(display), display, alpha, tag);
+}
+
+/// Draw `text` in the pill of `display` with `alpha`: centred on the pill, or with a
+/// tag chip centred in the space right of it. It does not move, so it needs no fades
+/// at the edges.
+pub(crate) fn draw_centred_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, display: BubbleDisplay, alpha: f32, tag: Option<&str>) {
     let pill_width = pill_width(display);
     let width = unsafe { text_width_in(ticker_font(), text) } as f32;
-    let pill_centre = BUBBLE_MARGIN as f32 + pill_width as f32 / 2.0;
-    draw_bubble_text(buf, cw, ch, text, pill_centre - width / 2.0, &TextArea::in_pill(pill_width, 0.0), alpha);
+    let area = TextArea::in_pill(pill_width, 0.0, tag);
+    let centre = match tag {
+        Some(_) => (area.left + area.right) / 2.0,
+        None => BUBBLE_MARGIN as f32 + pill_width as f32 / 2.0,
+    };
+    draw_bubble_text(buf, cw, ch, text, centre - width / 2.0, &area, alpha);
 }
 
 /// The area text may cover in the bubble, in window coordinates.
@@ -591,11 +638,11 @@ struct TextArea {
 }
 
 impl TextArea {
-    /// The area in a pill of `pill_width`: right of the status dot to shortly before
-    /// the pill's right edge.
-    fn in_pill(pill_width: i32, edge_fade: f32) -> Self {
+    /// The area in a pill of `pill_width`: right of the status dot or the chip of
+    /// `tag` to shortly before the pill's right edge.
+    fn in_pill(pill_width: i32, edge_fade: f32, tag: Option<&str>) -> Self {
         Self {
-            left: BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET,
+            left: BUBBLE_MARGIN as f32 + status_mark_right(tag) + TICKER_LEFT_INSET - STATUS_DOT_CX - STATUS_DOT_R,
             right: BUBBLE_MARGIN as f32 + pill_width as f32 - TICKER_RIGHT_INSET,
             edge_fade,
         }
@@ -862,6 +909,8 @@ pub(crate) struct BubbleLook<'a> {
     pub(crate) mic_missing: bool,
     /// Opacity factor of the bars: 1 normally, less while ticker text covers them.
     pub(crate) wave_strength: f32,
+    /// The tag of the active profile, drawn in a chip instead of the status dot.
+    pub(crate) tag: Option<&'a str>,
 }
 
 /// Draw the bubble (shadow, glassy pill, status dot, waveform) into a premultiplied
@@ -876,6 +925,7 @@ pub(crate) fn paint_bubble_into(buf: &mut [u32], cw: i32, ch: i32, ox: f32, oy: 
         wave_enabled,
         mic_missing,
         wave_strength,
+        tag,
     } = *look;
     let px = ox + BUBBLE_MARGIN as f32;
     let py = oy + BUBBLE_MARGIN as f32;
@@ -912,41 +962,85 @@ pub(crate) fn paint_bubble_into(buf: &mut [u32], cw: i32, ch: i32, ox: f32, oy: 
         stroke_round_rect_inside(buf, cw, ch, (px, py, pw, ph), radius, 2.0, colors.accent.0);
     }
 
-    // status dot on the left
+    // The status mark on the left: the profile's tag chip, or a dot without a tag or
+    // microphone. The chip keeps the dot's colors, but at full strength when idle,
+    // so its label stays readable.
     let dot_r = STATUS_DOT_R;
     let dot_cx = px + STATUS_DOT_CX;
     let dot_cy = py + ph / 2.0;
+    let tag = tag.filter(|_| !mic_missing);
     let (dot_col, dot_a) = if recording {
         (colors.recording, 0.95)
     } else if refining {
         (colors.accent.0, 0.95)
     } else if mic_missing {
         (colors.mic_missing, 0.95)
+    } else if tag.is_some() {
+        (colors.status_idle, 1.0)
     } else {
         (colors.status_idle, 0.7)
     };
-    fill_round_rect(
-        buf,
-        cw,
-        ch,
-        dot_cx - dot_r,
-        dot_cy - dot_r,
-        dot_r * 2.0,
-        dot_r * 2.0,
-        dot_r,
-        dot_col,
-        dot_col,
-        dot_a,
-    );
+    match tag {
+        Some(tag) => {
+            let chip = RectI {
+                left: (px + TAG_CHIP_LEFT).round() as i32,
+                top: (dot_cy - TAG_CHIP_H / 2.0).round() as i32,
+                right: (px + TAG_CHIP_LEFT + tag_chip_width(tag)).round() as i32,
+                bottom: (dot_cy + TAG_CHIP_H / 2.0).round() as i32,
+            };
+            let (x, y, w, h) = (chip.left as f32, chip.top as f32, (chip.right - chip.left) as f32, TAG_CHIP_H);
+            fill_round_rect(buf, cw, ch, x, y, w, h, h / 2.0, dot_col, dot_col, dot_a);
+            draw_chip_text(buf, cw, ch, tag, chip, colors.bubble_tag_text);
+        }
+        None => fill_round_rect(
+            buf,
+            cw,
+            ch,
+            dot_cx - dot_r,
+            dot_cy - dot_r,
+            dot_r * 2.0,
+            dot_r * 2.0,
+            dot_r,
+            dot_col,
+            dot_col,
+            dot_a,
+        ),
+    }
 
     // The crossed-out microphone sits in the centre of the pill. The waveform fills the
-    // remainder of the pill right of the dot.
+    // remainder of the pill right of the status mark.
     if mic_missing {
         draw_mic_off(buf, cw, ch, px + pw / 2.0, py + ph / 2.0);
         return;
     }
     let active = recording && wave_enabled;
-    draw_wave_bars(buf, cw, ch, waveform, active, wave_strength, dot_cx + dot_r, px + pw, py, ph);
+    draw_wave_bars(buf, cw, ch, waveform, active, wave_strength, px + status_mark_right(tag), px + pw, py, ph);
+}
+
+/// Draw `text` centred in `rect` in the tag font and `color`. GDI renders the text
+/// white on black into a mask, whose brightness is the coverage.
+fn draw_chip_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, rect: RectI, color: Rgb) {
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    let Some(mut mask) = (unsafe { Canvas::new(width, height) }) else {
+        return;
+    };
+    mask.clear_transparent();
+    unsafe {
+        let old_font = SelectObject(mask.hdc, badge_font() as _);
+        SetBkMode(mask.hdc, TRANSPARENT as i32);
+        SetTextColor(mask.hdc, rgb(255, 255, 255));
+        text_center(mask.hdc, text, RectI { left: 0, top: 0, right: width, bottom: height });
+        SelectObject(mask.hdc, old_font);
+        GdiFlush();
+    }
+    let (red, green, blue) = (color.0 as f32, color.1 as f32, color.2 as f32);
+    for (index, pixel) in mask.pixels().iter().enumerate() {
+        let cover = ((pixel >> 8) & 0xff) as f32 / 255.0;
+        let (x, y) = (rect.left + index as i32 % width, rect.top + index as i32 / width);
+        if cover > 0.0 && (0..cw).contains(&x) && (0..ch).contains(&y) {
+            blend_px(buf, (y * cw + x) as usize, red, green, blue, cover);
+        }
+    }
 }
 
 /// Crossed-out microphone glyph, about 22 px tall, centred at (cx, cy).
@@ -1168,9 +1262,11 @@ pub(crate) unsafe fn on_anim_tick(hwnd: HWND) {
     let display = settings.bubble_display;
     let peak = advance_waveform(app, wave_bar_count(pill_width(display)));
     let ticker_moving = advance_ticker(app, display);
-    let (recording, refining, silent_for) = {
+    let (recording, refining, silent_for, switching) = {
         let ui = lock_ui(app);
-        (ui.recording, ui.refining, ui.last_voice.elapsed())
+        // A little longer than the switch message, for the frame without it.
+        let switching = ui.profile_notice.is_some_and(|at| at.elapsed() < PROFILE_NOTICE_DURATION + Duration::from_millis(200));
+        (ui.recording, ui.refining, ui.last_voice.elapsed(), switching)
     };
 
     // Auto-stop after a stretch of silence so a forgotten recording cannot run
@@ -1184,8 +1280,8 @@ pub(crate) unsafe fn on_anim_tick(hwnd: HWND) {
         return;
     }
 
-    // The refining text pulses, so it needs frames in both displays.
-    let animating = recording || refining || peak > 0.004 || ticker_moving;
+    // The refining text pulses and the switch message fades, so they need frames in both displays.
+    let animating = recording || refining || switching || peak > 0.004 || ticker_moving;
     if settings.show_floating_bubble && IsWindowVisible(hwnd) != 0 && animating {
         render_bubble(hwnd);
     }
@@ -1296,6 +1392,7 @@ mod tests {
                 wave_enabled: true,
                 mic_missing: true,
                 wave_strength: 1.0,
+                tag: None,
             };
             paint_bubble_into(&mut buffer, width, HEIGHT, 0.0, 0.0, &look);
             let amber = |x: i32, y: i32| is_amber(buffer[(y * width + x) as usize]);
@@ -1447,7 +1544,7 @@ mod tests {
         let area_width = TICKER_PILL_W as f32 - TICKER_LEFT_INSET - TICKER_RIGHT_INSET;
         assert!(text_width > area_width, "The test text must be wider than the ticker.");
         let mut buffer = vec![0u32; (width * HEIGHT) as usize];
-        draw_ticker_text(&mut buffer, width, HEIGHT, text, text_width, 1.0);
+        draw_ticker_text(&mut buffer, width, HEIGHT, text, text_width, 1.0, None);
 
         let left = BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET;
         let right = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET;
@@ -1473,7 +1570,7 @@ mod tests {
         let text = "while I speak";
         let text_width = unsafe { text_width_in(ticker_font(), text) } as f32;
         let mut buffer = vec![0u32; (width * HEIGHT) as usize];
-        draw_ticker_text(&mut buffer, width, HEIGHT, text, text_width, 1.0);
+        draw_ticker_text(&mut buffer, width, HEIGHT, text, text_width, 1.0, None);
 
         // The final glyph ends at the resting point, left of the fade zone, so its
         // columns are drawn at full strength.
@@ -1494,7 +1591,7 @@ mod tests {
         for display in [BubbleDisplay::Waveform, BubbleDisplay::Ticker] {
             let width = window_width(display);
             let mut buffer = vec![0u32; (width * HEIGHT) as usize];
-            draw_refining_text(&mut buffer, width, HEIGHT, display, 1.0);
+            draw_refining_text(&mut buffer, width, HEIGHT, display, 1.0, None);
             let column_alpha = |x: i32| (0..HEIGHT).map(|y| buffer[(y * width + x) as usize] >> 24).max().unwrap_or(0);
             let first = (0..width).find(|&x| column_alpha(x) > 0).expect("The refining text is drawn.");
             let last = (0..width).rev().find(|&x| column_alpha(x) > 0).expect("The refining text is drawn.");
@@ -1504,7 +1601,7 @@ mod tests {
             let pill_centre = BUBBLE_MARGIN as f32 + pill_width(display) as f32 / 2.0;
             assert!((text_centre - pill_centre).abs() <= 1.5, "{display:?}: text centre {text_centre}, pill centre {pill_centre}.");
             // Not cut off: even the halo, which is wider than the glyphs, ends inside the area.
-            let area = TextArea::in_pill(pill_width(display), 0.0);
+            let area = TextArea::in_pill(pill_width(display), 0.0, None);
             assert!(first as f32 > area.left, "{display:?}: the text is cut off on the left at {first}.");
             assert!(((last + 1) as f32) < area.right,"{display:?}: the text is cut off on the right at {last}.");
             // Not faded at the edges.
