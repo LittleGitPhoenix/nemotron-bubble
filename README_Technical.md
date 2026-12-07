@@ -69,7 +69,7 @@ cargo run --release --features assets -- --render-icon assets/nemotron-bubble.ic
 
 ### Tests
 
-The unit tests live next to the code they test, in a `#[cfg(test)] mod tests` block at the end of each file. They cover the pure logic: settings and history files, language and choice values, model manifest checks and backups, hashing, downloading with resume and verification (against a local HTTP server), the app update manifest, unpacking and installing an update (including hostile archives and locked files), resampling, downmixing, the level meter and the Win32 string helpers. The UI, the hotkey, the capture device and typing into other windows are not covered.
+The unit tests live next to the code they test, in a `#[cfg(test)] mod tests` block at the end of each file. They cover the pure logic: settings and history files, language and choice values, model manifest checks and backups, hashing, downloading with resume and verification (against a local HTTP server), the app update manifest, unpacking and installing an update (including hostile archives and locked files), resampling, downmixing, the level meter, writing the log while another program locks it and the Win32 string helpers. The UI, the hotkey, the capture device and typing into other windows are not covered.
 
 ```powershell
 cargo test
@@ -266,3 +266,5 @@ The *Start with Windows* setting is the only thing the app writes outside its fo
 ### Diagnostics
 
 The log lines in `log\nemotron-bubble.log` also go to `OutputDebugString`, so [DebugView](https://learn.microsoft.com/sysinternals/downloads/debugview) shows them live (filter on `NemotronBubble`).
+
+Another program may hold the log file open without sharing it. Opening the file is then retried for up to 200 ms. A line that still cannot be written goes to DebugView only, and the next line that reaches the file is preceded by an `ERROR` line that says how many lines were lost and why.

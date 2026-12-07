@@ -29,6 +29,7 @@ ___
 ### Fixed
 
 - Pasting the text on stop no longer replaces the content of the clipboard. This also applies when *Refine on stop* turns *Type live* into pasting. The content comes back as soon as the target app has read the pasted text, at the latest after two seconds. Text, formatted text, images and files copied in Explorer are restored. Content that apps only keep as drawing objects or in their own formats (e.g. Excel's copy mode with the marching ants, or Outlook attachments) is lost. Neither the pasted text nor the restored content shows up as a new entry in the Windows clipboard history.
+- Lines could go missing from the log without a trace when another program held the log file open at that moment. The app now waits a moment for the file, and lines it still cannot write are counted and reported, with the reason, in the next line of the log.
 
 ### References
 
