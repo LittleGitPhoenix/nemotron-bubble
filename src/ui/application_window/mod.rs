@@ -544,7 +544,7 @@ pub(crate) struct WindowLayout {
 
 /// Render the entire application window into a canvas: the frame (header, tab bar,
 /// card, version footer) and the content of the active `tab`. `status` is the latest
-/// status message, shown under the title. `model_notice` is drawn over the Model tab.
+/// status message, shown under the title. `model_notice` is drawn over the Dictation tab.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn render_application_window(
     canvas: &mut Canvas,
@@ -663,7 +663,7 @@ pub(crate) unsafe fn render_application_window(
         TAB_MODEL => draw_dictation_text(dc, settings, model_status, &rows, downloads, dictation_scroll, capturing),
         _ => draw_settings_tab_text(dc, settings, &rows, settings_view, update),
     }
-    // The model notice goes on top of the finished Model tab, so its scrim dims
+    // The model notice goes on top of the finished Dictation tab, so its scrim dims
     // the tab's texts too: shapes into the pixels (after GDI is done), then its texts.
     if let Some(notice) = &notice {
         GdiFlush();

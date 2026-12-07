@@ -1,4 +1,4 @@
-//! Model downloads from Hugging Face: the state shown on the Model tab, the
+//! Model downloads from Hugging Face: the state shown on the Dictation tab, the
 //! update check, and downloading with resume and SHA-256 verification.
 //!
 //! Each model folder gets a `model-info.json` that records the upstream version
@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 pub(crate) const HF_REPO: &str = "altunenes/parakeet-rs";
 /// The files a model consists of (all of them are downloaded and verified).
 pub(crate) const MODEL_FILES: [&str; 4] = ["encoder.onnx", "encoder.onnx.data", "decoder_joint.onnx", "tokenizer.model"];
-/// The models the Model tab can download, in display order.
+/// The models the Dictation tab can download, in display order.
 pub(crate) const DOWNLOADABLE_MODELS: [ModelChoice; 4] = [
     ModelChoice::English,
     ModelChoice::Multilingual,
@@ -91,7 +91,7 @@ pub(crate) enum DownloadActivity {
     Installing,
 }
 
-/// Everything the Model tab shows about one downloadable model.
+/// Everything the Dictation tab shows about one downloadable model.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ModelDownloadState {
     pub(crate) activity: DownloadActivity,
@@ -320,7 +320,7 @@ fn to_hex(bytes: &[u8]) -> String {
 }
 
 /// The hashes of an installed model: from model-info.json when it still
-/// matches the disk, otherwise computed (shown as "Verifying" on the Model tab).
+/// matches the disk, otherwise computed (shown as "Verifying" on the Dictation tab).
 fn local_manifest(app: &Arc<AppState>, index: usize, dir: &Path) -> Result<ModelManifest> {
     if let Some(manifest) = read_manifest(dir).filter(|manifest| manifest_matches_disk(manifest, dir)) {
         return Ok(manifest);

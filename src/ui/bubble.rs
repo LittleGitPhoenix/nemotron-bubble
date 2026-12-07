@@ -211,7 +211,7 @@ pub(crate) fn toggle_window_visibility() {
     }
 }
 
-// --- Global shortcut (customizable hotkey) ---------------------------------
+// --- Clicks and dragging -------------------------------------------------
 
 pub(crate) fn handle_click(x: i32, y: i32) {
     let Some(app) = APP.get() else {

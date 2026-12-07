@@ -142,7 +142,7 @@ pub(crate) struct UiState {
     /// Why no microphone could be opened, None while one is available. The bubble
     /// and the tray icon show it and give the reason in their tooltips.
     pub(crate) mic_error: Option<String>,
-    /// The annotation over the Model tab when the selected model is not installed.
+    /// The annotation over the Dictation tab when the selected model is not installed.
     pub(crate) model_notice: Option<ModelNotice>,
     pub(crate) waveform: Vec<f32>,
     pub(crate) current_level: f32,
@@ -178,7 +178,7 @@ pub(crate) struct AppState {
     pub(crate) settings_scroll: AtomicI32,
     /// Scroll offset (px) of the Dictation tab.
     pub(crate) dictation_scroll: AtomicI32,
-    /// Model tab downloads: one state per DOWNLOADABLE_MODELS entry, and the
+    /// Dictation tab downloads: one state per DOWNLOADABLE_MODELS entry, and the
     /// cancel request for the running download (only one runs at a time).
     pub(crate) downloads: Mutex<Vec<ModelDownloadState>>,
     pub(crate) download_cancel: AtomicBool,

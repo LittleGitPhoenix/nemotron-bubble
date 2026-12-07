@@ -4,7 +4,7 @@ use crate::*;
 
 pub(crate) const CLASS_NAME: &str = "NemotronBubbleWindow";
 pub(crate) const WM_UI_UPDATE: u32 = WM_APP + 1;
-/// Open the application window on the Model tab to show the model notice (posted by any thread).
+/// Open the application window on the Dictation tab to show the model notice (posted by any thread).
 pub(crate) const WM_SHOW_MODEL_NOTICE: u32 = WM_APP + 2;
 
 pub(crate) unsafe fn run_window(app: Arc<AppState>) -> Result<()> {
@@ -97,7 +97,7 @@ pub(crate) unsafe fn run_window(app: Arc<AppState>) -> Result<()> {
         ShowWindow(hwnd, SW_HIDE);
     }
 
-    // A selected model that is not installed opens the Model tab with its notice,
+    // A selected model that is not installed opens the Dictation tab with its notice,
     // whether or not the model would be preloaded.
     if let Some(notice) = selected_model_notice(&settings_snapshot(&app)) {
         show_model_notice(&app, notice);

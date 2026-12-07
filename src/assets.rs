@@ -8,7 +8,7 @@
 //! | `bubble-ticker.png` | the ticker display of the bubble while dictating, with words over the dimmed waveform |
 //! | `demo.gif` | the waveform pulsing on a gradient, as a seamless loop |
 //! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data, split diagonally into *Classic* (top left) and *Monokai* (bottom right) |
-//! | `window-update.png` | the update panel over the Model tab, offering the next minor version |
+//! | `window-update.png` | the update panel over the Dictation tab, offering the next minor version |
 //!
 //! Run with `cargo run --release --features assets -- --render-assets docs`. The exe
 //! icon comes from `--render-icon assets/nemotron-bubble.ico`.
@@ -111,7 +111,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         // selected, so the README shows the Language and Refine on stop rows.
         let multilingual = demo_profile_settings();
         let ready = ready_status(&multilingual);
-        // window-update.png: the update panel over the Model tab, with the next minor version available.
+        // window-update.png: the update panel over the Dictation tab, with the next minor version available.
         let current = semver::Version::parse(APP_VERSION)?;
         let next = semver::Version::new(current.major, current.minor + 1, 0);
         let update_offered = UpdateView {
