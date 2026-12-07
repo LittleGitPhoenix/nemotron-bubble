@@ -452,8 +452,10 @@ pub(crate) fn advance_ticker(app: &Arc<AppState>, display: BubbleDisplay) -> boo
     refining || !ticker.text.is_empty() || ticker.wave_strength != target
 }
 
-/// What the ticker shows while the text is refined, instead of the words.
+/// What the bubble shows while the text is refined: in the ticker display instead of
+/// the words, in the narrower waveform display over the dimmed bars.
 const REFINING_TEXT: &str = "Refining the text...";
+const REFINING_TEXT_SHORT: &str = "Refining";
 /// One cycle of the refining text's pulse.
 const REFINING_PULSE: Duration = Duration::from_millis(1600);
 
@@ -463,12 +465,12 @@ thread_local! {
     static REFINING_SINCE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// The `shown` value for `draw_ticker_text` that centres REFINING_TEXT on the pill.
-/// `draw_ticker_text` starts the text `shown` pixels left of `ticker_text_end`.
-fn refining_shown() -> f32 {
-    let width = unsafe { text_width_in(ticker_font(), REFINING_TEXT) } as f32;
-    let pill_centre = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 / 2.0;
-    ticker_text_end() - (pill_centre - width / 2.0)
+/// The refining text that fits the pill of `display`.
+fn refining_text(display: BubbleDisplay) -> &'static str {
+    match display {
+        BubbleDisplay::Waveform => REFINING_TEXT_SHORT,
+        BubbleDisplay::Ticker => REFINING_TEXT,
+    }
 }
 
 /// Opacity of REFINING_TEXT `elapsed` into the pulse: between 0.45 and 1, starting at 1.
@@ -492,32 +494,38 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
     let (waveform, recording, refining, mic_missing, ticker) = {
         let ui = lock_ui(app);
         let ticker = &ui.ticker;
-        // The ticker shows the words, or while refining REFINING_TEXT, centred in the
-        // pill and pulsing gently.
-        let shown_text = if display != BubbleDisplay::Ticker {
-            None
-        } else if ui.refining {
-            let started = REFINING_SINCE.with(|since| {
-                let started = since.get().unwrap_or_else(Instant::now);
-                since.set(Some(started));
-                started
-            });
-            Some((REFINING_TEXT.to_string(), refining_shown(), refining_alpha(started.elapsed())))
-        } else {
-            (!ticker.text.is_empty()).then(|| (ticker.text.clone(), ticker.shown, ticker.alpha(Instant::now())))
-        };
+        // The ticker shows the words. While refining, both displays show the refining
+        // text instead, see below.
+        let ticker_text = (display == BubbleDisplay::Ticker && !ui.refining && !ticker.text.is_empty())
+            .then(|| (ticker.text.clone(), ticker.shown, ticker.alpha(Instant::now())));
         (
             ui.waveform.clone(),
             ui.recording,
             ui.refining,
             ui.mic_error.is_some(),
-            (shown_text, ticker.wave_strength),
+            (ticker_text, ticker.wave_strength),
         )
     };
-    let (ticker_text, wave_strength) = ticker;
-    if !refining {
+    let (ticker_text, ticker_wave_strength) = ticker;
+    // The refining text is centred in the pill and pulses gently.
+    let refining_text_alpha = if refining {
+        let started = REFINING_SINCE.with(|since| {
+            let started = since.get().unwrap_or_else(Instant::now);
+            since.set(Some(started));
+            started
+        });
+        Some(refining_alpha(started.elapsed()))
+    } else {
         REFINING_SINCE.with(|since| since.set(None));
-    }
+        None
+    };
+    // The ticker eases its bars itself. The waveform display dims them while the
+    // refining text covers them.
+    let wave_strength = match display {
+        BubbleDisplay::Ticker => ticker_wave_strength,
+        BubbleDisplay::Waveform if refining => TICKER_WAVE_STRENGTH,
+        BubbleDisplay::Waveform => 1.0,
+    };
     let update_pending = pending_update_version(app).is_some();
     UPDATE_BADGE_SHOWN.store(update_pending, Ordering::SeqCst);
 
@@ -534,11 +542,14 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
         refining,
         wave_enabled: settings.waveform_enabled,
         mic_missing: mic_missing && !recording,
-        wave_strength: if display == BubbleDisplay::Ticker { wave_strength } else { 1.0 },
+        wave_strength,
     };
     paint_bubble_into(canvas.pixels(), width, height, 0.0, 0.0, &look);
     if let Some((text, shown, alpha)) = ticker_text {
         draw_ticker_text(canvas.pixels(), width, height, &text, shown, alpha);
+    }
+    if let Some(alpha) = refining_text_alpha {
+        draw_refining_text(canvas.pixels(), width, height, display, alpha);
     }
     {
         let buf = canvas.pixels();
@@ -555,11 +566,47 @@ pub(crate) unsafe fn render_bubble(hwnd: HWND) {
 
 /// Draw the ticker text into the bubble buffer: `text` scrolled in by `shown` pixels,
 /// so it ends at `ticker_text_end` once `shown` is its full width, over a dark halo,
-/// faded out at both edges of the text area and drawn with `alpha`. GDI renders the text white on black into a mask,
-/// whose brightness is the coverage.
+/// faded out at both edges of the text area and drawn with `alpha`.
 pub(crate) fn draw_ticker_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, shown: f32, alpha: f32) {
-    let left = BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET;
-    let right = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET;
+    let area = TextArea::in_pill(TICKER_PILL_W, TICKER_EDGE_FADE);
+    draw_bubble_text(buf, cw, ch, text, ticker_text_end() - shown, &area, alpha);
+}
+
+/// Draw the refining text of `display` centred on its pill, with `alpha`. It does not
+/// move, so it needs no fades at the edges.
+pub(crate) fn draw_refining_text(buf: &mut [u32], cw: i32, ch: i32, display: BubbleDisplay, alpha: f32) {
+    let text = refining_text(display);
+    let pill_width = pill_width(display);
+    let width = unsafe { text_width_in(ticker_font(), text) } as f32;
+    let pill_centre = BUBBLE_MARGIN as f32 + pill_width as f32 / 2.0;
+    draw_bubble_text(buf, cw, ch, text, pill_centre - width / 2.0, &TextArea::in_pill(pill_width, 0.0), alpha);
+}
+
+/// The area text may cover in the bubble, in window coordinates.
+struct TextArea {
+    left: f32,
+    right: f32,
+    /// Width of the fade-out at both edges, 0 for none.
+    edge_fade: f32,
+}
+
+impl TextArea {
+    /// The area in a pill of `pill_width`: right of the status dot to shortly before
+    /// the pill's right edge.
+    fn in_pill(pill_width: i32, edge_fade: f32) -> Self {
+        Self {
+            left: BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET,
+            right: BUBBLE_MARGIN as f32 + pill_width as f32 - TICKER_RIGHT_INSET,
+            edge_fade,
+        }
+    }
+}
+
+/// Draw `text` starting at `text_left` (window coordinates) in the ticker font over a
+/// dark halo, clipped to `area` and faded out at its edges, with `alpha`. GDI renders
+/// the text white on black into a mask, whose brightness is the coverage.
+fn draw_bubble_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, text_left: f32, area: &TextArea, alpha: f32) {
+    let &TextArea { left, right, edge_fade } = area;
     let mask_left = left.floor() as i32;
     let mask_width = right.ceil() as i32 - mask_left;
     let mask_top = BUBBLE_MARGIN;
@@ -572,9 +619,8 @@ pub(crate) fn draw_ticker_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, sh
         let old_font = SelectObject(mask.hdc, ticker_font() as _);
         SetBkMode(mask.hdc, TRANSPARENT as i32);
         SetTextColor(mask.hdc, rgb(255, 255, 255));
-        // The text ends at its resting point plus what has not scrolled in yet. One
-        // pixel below the centre looks centred, because the line has no descenders mostly.
-        let text_left = (ticker_text_end() - shown).round() as i32 - mask_left;
+        // One pixel below the centre looks centred, because the line has no descenders mostly.
+        let text_left = text_left.round() as i32 - mask_left;
         let mut rect = RECT {
             left: text_left,
             top: 1,
@@ -596,7 +642,15 @@ pub(crate) fn draw_ticker_text(buf: &mut [u32], cw: i32, ch: i32, text: &str, sh
 
     let colors = theme();
     let (text_color, halo_color) = (colors.content_text, colors.pill.1);
-    let fade = |x: f32| ((x - left) / TICKER_EDGE_FADE).min((right - x) / TICKER_EDGE_FADE).clamp(0.0, 1.0);
+    let fade = |x: f32| {
+        if x <= left || x >= right {
+            0.0
+        } else if edge_fade <= 0.0 {
+            1.0
+        } else {
+            ((x - left) / edge_fade).min((right - x) / edge_fade).min(1.0)
+        }
+    };
     let at = |x: i32, y: i32| coverage[(y * mask_width + x) as usize];
     for y in 0..mask_height {
         let by = y + mask_top;
@@ -1114,9 +1168,9 @@ pub(crate) unsafe fn on_anim_tick(hwnd: HWND) {
     let display = settings.bubble_display;
     let peak = advance_waveform(app, wave_bar_count(pill_width(display)));
     let ticker_moving = advance_ticker(app, display);
-    let (recording, silent_for) = {
+    let (recording, refining, silent_for) = {
         let ui = lock_ui(app);
-        (ui.recording, ui.last_voice.elapsed())
+        (ui.recording, ui.refining, ui.last_voice.elapsed())
     };
 
     // Auto-stop after a stretch of silence so a forgotten recording cannot run
@@ -1130,7 +1184,9 @@ pub(crate) unsafe fn on_anim_tick(hwnd: HWND) {
         return;
     }
 
-    if settings.show_floating_bubble && IsWindowVisible(hwnd) != 0 && (recording || peak > 0.004 || ticker_moving) {
+    // The refining text pulses, so it needs frames in both displays.
+    let animating = recording || refining || peak > 0.004 || ticker_moving;
+    if settings.show_floating_bubble && IsWindowVisible(hwnd) != 0 && animating {
         render_bubble(hwnd);
     }
 
@@ -1434,23 +1490,29 @@ mod tests {
     }
 
     #[test]
-    fn the_refining_text_is_centred_and_pulses() {
-        let width = window_width(BubbleDisplay::Ticker);
-        let mut buffer = vec![0u32; (width * HEIGHT) as usize];
-        draw_ticker_text(&mut buffer, width, HEIGHT, REFINING_TEXT, refining_shown(), 1.0);
-        let column_painted = |x: i32| (0..HEIGHT).any(|y| buffer[(y * width + x) as usize] >> 24 > 0);
-        let first = (0..width).find(|&x| column_painted(x)).expect("The refining text is drawn.");
-        let last = (0..width).rev().find(|&x| column_painted(x)).expect("The refining text is drawn.");
+    fn the_refining_text_is_centred_in_both_displays_and_pulses() {
+        for display in [BubbleDisplay::Waveform, BubbleDisplay::Ticker] {
+            let width = window_width(display);
+            let mut buffer = vec![0u32; (width * HEIGHT) as usize];
+            draw_refining_text(&mut buffer, width, HEIGHT, display, 1.0);
+            let column_alpha = |x: i32| (0..HEIGHT).map(|y| buffer[(y * width + x) as usize] >> 24).max().unwrap_or(0);
+            let first = (0..width).find(|&x| column_alpha(x) > 0).expect("The refining text is drawn.");
+            let last = (0..width).rev().find(|&x| column_alpha(x) > 0).expect("The refining text is drawn.");
 
-        // Centred on the pill, give or take a pixel of rounding.
-        let text_centre = (first + last + 1) as f32 / 2.0;
-        let pill_centre = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 / 2.0;
-        assert!((text_centre - pill_centre).abs() <= 1.5, "Text centre {text_centre}, pill centre {pill_centre}.");
-        // Fully visible: clear of the fades at both edges (the halo is wider than the glyphs).
-        let left = BUBBLE_MARGIN as f32 + TICKER_LEFT_INSET;
-        let right = BUBBLE_MARGIN as f32 + TICKER_PILL_W as f32 - TICKER_RIGHT_INSET;
-        assert!(first as f32 >= left + TICKER_EDGE_FADE, "The text starts in the left fade at {first}.");
-        assert!(last as f32 + 1.0 <= right - TICKER_EDGE_FADE, "The text ends in the right fade at {last}.");
+            // Centred on the pill, give or take a pixel of rounding.
+            let text_centre = (first + last + 1) as f32 / 2.0;
+            let pill_centre = BUBBLE_MARGIN as f32 + pill_width(display) as f32 / 2.0;
+            assert!((text_centre - pill_centre).abs() <= 1.5, "{display:?}: text centre {text_centre}, pill centre {pill_centre}.");
+            // Not cut off: even the halo, which is wider than the glyphs, ends inside the area.
+            let area = TextArea::in_pill(pill_width(display), 0.0);
+            assert!(first as f32 > area.left, "{display:?}: the text is cut off on the left at {first}.");
+            assert!(((last + 1) as f32) < area.right,"{display:?}: the text is cut off on the right at {last}.");
+            // Not faded at the edges.
+            let strongest = (first..=last).map(column_alpha).max().unwrap_or(0);
+            assert!(strongest > 230, "{display:?}: the text is too faint: {strongest}.");
+        }
+        assert_eq!(refining_text(BubbleDisplay::Waveform), "Refining");
+        assert_eq!(refining_text(BubbleDisplay::Ticker), "Refining the text...");
 
         assert!((refining_alpha(Duration::ZERO) - 1.0).abs() < 1e-6, "The pulse starts at full strength.");
         let faintest = refining_alpha(REFINING_PULSE / 2);

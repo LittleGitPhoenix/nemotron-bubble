@@ -10,6 +10,10 @@ ___
 📅 _2026-??-??_
 ✏️ _LittlePhoenix_
 
+### Changed
+
+- While the text is refined, the bubble in the *Waveform* display now also shows a gently pulsing *Refining* over its dimmed bars. The wider *Ticker* display keeps showing *Refining the text...*.
+
 ### Fixed
 
 - Pasting the text on stop no longer replaces the content of the clipboard. This also applies when *Refine on stop* turns *Type live* into pasting. The content comes back as soon as the target app has read the pasted text, at the latest after two seconds. Text, formatted text, images and files copied in Explorer are restored. Content that apps only keep as drawing objects or in their own formats (e.g. Excel's copy mode with the marching ants, or Outlook attachments) is lost. Neither the pasted text nor the restored content shows up as a new entry in the Windows clipboard history.

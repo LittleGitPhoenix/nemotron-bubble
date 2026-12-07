@@ -119,7 +119,7 @@ When the selected standard model is not installed, the app shows no error. At st
 | Refine on stop | - | With `refine_on_stop` the whole recording is transcribed again in one pass (`transcribe_samples`) and replaces the streamed text. On failure or an empty result the streamed text is kept. |
 | Languages | `set_target_lang` with Nemotron's codes, e.g. `ja-JP` | `set_target_lang` with Unified's codes. `LANGUAGES` in `src/settings.rs` marks which family offers each language, and `model_language` maps a saved language the model does not offer to `auto`. |
 
-While refining, live typing is impossible, so `effective_output` (`src/settings.rs`) turns the output *Live* into *Paste*. The engine decides this when a dictation starts, so a settings change during a dictation cannot mix both. During refining `UiState::refining` is set: the bubble shows an accent border and dot, the ticker shows a pulsing *Refining the text...* (`REFINING_TEXT` in `src/ui/bubble.rs`) instead of the words and holds the words for afterwards, and the status line says the same.
+While refining, live typing is impossible, so `effective_output` (`src/settings.rs`) turns the output *Live* into *Paste*. The engine decides this when a dictation starts, so a settings change during a dictation cannot mix both. During refining `UiState::refining` is set: the bubble shows an accent border and dot, the ticker shows a pulsing *Refining the text...* (`REFINING_TEXT` in `src/ui/bubble.rs`) instead of the words and holds the words for afterwards, the narrower waveform display shows a pulsing *Refining* (`REFINING_TEXT_SHORT`) over its dimmed bars, and the status line says the same.
 
 ### Pasting without losing the clipboard
 
@@ -149,7 +149,7 @@ The measurements were taken with a small separate program that feeds WAV files t
 | Unified English | 224 ms | 40 % | 1.7 s |
 | Unified Multilingual | 236 ms | 42 % | 1.7 s |
 
-**Refine on stop** takes about 70 to 80 ms per second of speech: under a second for a 10 s dictation and about 5 s for a minute. While it runs, the bubble has an accent-colored border, the word ticker shows *Refining the text...* and so does the status line.
+**Refine on stop** takes about 70 to 80 ms per second of speech: under a second for a 10 s dictation and about 5 s for a minute. While it runs, the bubble has an accent-colored border, the word ticker shows *Refining the text...*, the waveform display *Refining*, and the status line says the same.
 
 **Accuracy on real speech** (German, one speaker, recorded with the app). Real errors are wrong or missing words. Differences in spelling only or a corrected grammar slip, are not counted.
 
