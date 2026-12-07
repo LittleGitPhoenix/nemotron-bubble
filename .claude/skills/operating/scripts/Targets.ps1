@@ -34,37 +34,37 @@ $script:Targets = [ordered]@{
 	# Settings tab (content coordinates), in five sections (src/ui/application_window/settings_tab.rs).
 	# Microphone (heading 132): the device button 44 px below the heading.
 	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 192 } # opens a popup menu
-	# Floating bubble (heading 232): rows from 278, the display button in row 425.
-	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 447 } # opens a popup menu
-	# Speech engine (heading 695): Processing 741 with its segments 44 px below, the Preload switch 827.
-	'Processing:CPU'       = @{ Tab = 'Settings'; X = 92; Y = 801 }
-	'Processing:GPU'       = @{ Tab = 'Settings'; X = 196; Y = 801 }
-	'Processing:Auto'      = @{ Tab = 'Settings'; X = 300; Y = 801 }
-	# App (heading 890): the theme row 936, switches 985 and 1034, the Updates row 1083.
-	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 958 } # opens a popup menu
-	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 1105 }
-	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 1113 } # opens the update panel while a version is available
+	# App (heading 232): the theme row 278, switches 327 and 376, the Updates row 425.
+	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 300 } # opens a popup menu
+	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 447 }
+	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 455 } # opens the update panel while a version is available
+	# Floating bubble (heading 488): rows from 534, the display button in row 632, waveform 681, position 730.
+	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 654 } # opens a popup menu
+	# Speech engine (heading 951): Processing 997 with its segments 60 px below, the Preload switch 1083.
+	'Processing:CPU'       = @{ Tab = 'Settings'; X = 92; Y = 1057 }
+	'Processing:GPU'       = @{ Tab = 'Settings'; X = 196; Y = 1057 }
+	'Processing:Auto'      = @{ Tab = 'Settings'; X = 300; Y = 1057 }
 }
 
-# The bubble position picker (96 x 42 px at 256,379 in the row at 376, cells of 32 x 18 px), in
+# The bubble position picker (96 x 42 px at 256,733 in the row at 730, cells of 32 x 18 px), in
 # BubblePosition::ALL order: the top row left to right, then the bottom row.
 $spotNames = @('TopLeft', 'TopCenter', 'TopRight', 'BottomLeft', 'BottomCenter', 'BottomRight')
 for ($i = 0; $i -lt $spotNames.Count; $i++)
 {
-	$script:Targets["BubblePosition:$($spotNames[$i])"] = @{ Tab = 'Settings'; X = 272 + 32 * ($i % 3); Y = 388 + 18 * [Math]::Floor($i / 3) }
+	$script:Targets["BubblePosition:$($spotNames[$i])"] = @{ Tab = 'Settings'; X = 272 + 32 * ($i % 3); Y = 742 + 18 * [Math]::Floor($i / 3) }
 }
 
 # The switches of the Settings tab with their row tops (SETTINGS_TAB_TOGGLES), switch center
 # 22 px below the row top.
 $toggleRows = [ordered]@{
-	'FloatingBubble'         = 278
-	'BubbleClickOpensWindow' = 327
-	'Waveform'               = 474
-	'Sounds'                 = 583
-	'TrayAnimation'          = 632
-	'Preload'                = 827
-	'StartWithWindows'       = 985
-	'AutoUpdate'             = 1034
+	'StartWithWindows'       = 327
+	'AutoUpdate'             = 376
+	'FloatingBubble'         = 534
+	'BubbleClickOpensWindow' = 583
+	'Waveform'               = 681
+	'Sounds'                 = 839
+	'TrayAnimation'          = 888
+	'Preload'                = 1083
 }
 foreach ($toggle in $toggleRows.GetEnumerator())
 {

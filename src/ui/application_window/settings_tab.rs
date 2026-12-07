@@ -1,6 +1,6 @@
-//! The Settings tab in five sections: Microphone, Floating bubble, Feedback (sounds,
-//! tray icon), Speech engine (processing, preloading) and App (theme, autostart,
-//! updates). Everything about a dictation itself is on the Dictation tab, in the
+//! The Settings tab in five sections: Microphone, App (theme, autostart, updates),
+//! Floating bubble, Feedback (sounds, tray icon) and Speech engine (processing,
+//! preloading). Everything about a dictation itself is on the Dictation tab, in the
 //! profiles. The tab is taller than the card, so it scrolls.
 
 use crate::*;
@@ -8,27 +8,27 @@ use crate::*;
 // Layout in content coordinates, which equal window coordinates at scroll offset 0.
 // Microphone: the heading names the device in use, the device button is below it.
 pub(crate) const MICROPHONE_SECTION_TOP: i32 = FIRST_SECTION_TOP;
-// Floating bubble: two switches, the position picker, the display button and the
-// waveform switch.
-pub(crate) const BUBBLE_SECTION_TOP: i32 = MICROPHONE_SECTION_TOP + SECTION_TRACK_H + SECTION_GAP;
+// App: the theme button, two switches and the Updates row with its state and the
+// Check now button.
+pub(crate) const APP_SECTION_TOP: i32 = MICROPHONE_SECTION_TOP + SECTION_TRACK_H + SECTION_GAP;
+pub(crate) const THEME_ROW_TOP: i32 = APP_SECTION_TOP + SECTION_HEADING_H;
+const APP_SWITCHES_TOP: i32 = THEME_ROW_TOP + OPTION_ROW_H;
+pub(crate) const UPDATES_ROW_TOP: i32 = APP_SWITCHES_TOP + 2 * OPTION_ROW_H;
+// Floating bubble: two switches, the display button, the waveform switch and the
+// position picker.
+pub(crate) const BUBBLE_SECTION_TOP: i32 = UPDATES_ROW_TOP + OPTION_ROW_H + SECTION_GAP;
 const BUBBLE_ROWS_TOP: i32 = BUBBLE_SECTION_TOP + SECTION_HEADING_H;
-pub(crate) const BUBBLE_POSITION_ROW_TOP: i32 = BUBBLE_ROWS_TOP + 2 * OPTION_ROW_H;
-pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = BUBBLE_POSITION_ROW_TOP + OPTION_ROW_H;
+pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = BUBBLE_ROWS_TOP + 2 * OPTION_ROW_H;
 const WAVEFORM_ROW_TOP: i32 = BUBBLE_DISPLAY_ROW_TOP + OPTION_ROW_H;
+pub(crate) const BUBBLE_POSITION_ROW_TOP: i32 = WAVEFORM_ROW_TOP + OPTION_ROW_H;
 // Feedback: two switches.
-pub(crate) const FEEDBACK_SECTION_TOP: i32 = WAVEFORM_ROW_TOP + OPTION_ROW_H + SECTION_GAP;
+pub(crate) const FEEDBACK_SECTION_TOP: i32 = BUBBLE_POSITION_ROW_TOP + OPTION_ROW_H + SECTION_GAP;
 const FEEDBACK_ROWS_TOP: i32 = FEEDBACK_SECTION_TOP + SECTION_HEADING_H;
 // Speech engine: Processing with its segmented control below the title, then the
 // Preload switch.
 pub(crate) const ENGINE_SECTION_TOP: i32 = FEEDBACK_ROWS_TOP + 2 * OPTION_ROW_H + SECTION_GAP;
 pub(crate) const PROCESSING_ROW_TOP: i32 = ENGINE_SECTION_TOP + SECTION_HEADING_H;
 const PRELOAD_ROW_TOP: i32 = PROCESSING_ROW_TOP + SECTION_TRACK_H;
-// App: the theme button, two switches and the Updates row with its state and the
-// Check now button.
-pub(crate) const APP_SECTION_TOP: i32 = PRELOAD_ROW_TOP + OPTION_ROW_H + SECTION_GAP;
-pub(crate) const THEME_ROW_TOP: i32 = APP_SECTION_TOP + SECTION_HEADING_H;
-const APP_SWITCHES_TOP: i32 = THEME_ROW_TOP + OPTION_ROW_H;
-pub(crate) const UPDATES_ROW_TOP: i32 = APP_SWITCHES_TOP + 2 * OPTION_ROW_H;
 // The visible part of the tab is the card. The rest is reached by scrolling.
 pub(crate) const SETTINGS_VIEW_TOP: i32 = WINDOW_CARD_TOP;
 pub(crate) const SETTINGS_VIEW_BOTTOM: i32 = WINDOW_HEIGHT - WINDOW_FOOTER_H;
@@ -42,8 +42,8 @@ const PICKER_COLUMNS: i32 = 3;
 // "Monokai") plus padding.
 const THEME_BUTTON_WIDTH: i32 = 116;
 const CHECK_NOW_BUTTON_WIDTH: i32 = 116;
-// Bottom of the content: the Updates row plus the card's padding.
-pub(crate) const SETTINGS_CONTENT_BOTTOM: i32 = UPDATES_ROW_TOP + 44 + 12;
+// Bottom of the content: the Preload row plus the card's padding.
+pub(crate) const SETTINGS_CONTENT_BOTTOM: i32 = PRELOAD_ROW_TOP + 44 + 12;
 pub(crate) const SETTINGS_MAX_SCROLL: i32 = if SETTINGS_CONTENT_BOTTOM > SETTINGS_VIEW_BOTTOM {
     SETTINGS_CONTENT_BOTTOM - SETTINGS_VIEW_BOTTOM
 } else {
@@ -153,14 +153,14 @@ pub(crate) fn settings_microphone_rect() -> RectI {
 /// The switches of the Settings tab with the content y of their rows, top to bottom.
 /// The others are on the Dictation tab.
 pub(crate) const SETTINGS_TAB_TOGGLES: [(usize, i32); 8] = [
+    (SETTINGS_TOGGLE_STARTUP, APP_SWITCHES_TOP),
+    (SETTINGS_TOGGLE_AUTO_UPDATE, APP_SWITCHES_TOP + OPTION_ROW_H),
     (SETTINGS_TOGGLE_FLOATING_BUBBLE, BUBBLE_ROWS_TOP),
     (SETTINGS_TOGGLE_BUBBLE_CLICK_WINDOW, BUBBLE_ROWS_TOP + OPTION_ROW_H),
     (SETTINGS_TOGGLE_WAVEFORM, WAVEFORM_ROW_TOP),
     (SETTINGS_TOGGLE_SOUNDS, FEEDBACK_ROWS_TOP),
     (SETTINGS_TOGGLE_TRAY_WAVEFORM, FEEDBACK_ROWS_TOP + OPTION_ROW_H),
     (SETTINGS_TOGGLE_PRELOAD, PRELOAD_ROW_TOP),
-    (SETTINGS_TOGGLE_STARTUP, APP_SWITCHES_TOP),
-    (SETTINGS_TOGGLE_AUTO_UPDATE, APP_SWITCHES_TOP + OPTION_ROW_H),
 ];
 
 /// Content y of the row of the switch `id` when it is on the Settings tab.
@@ -176,10 +176,10 @@ fn on_settings_tab(id: usize) -> bool {
 /// The section headings of the Settings tab: content y, title and detail line.
 const SETTINGS_SECTIONS: [(i32, &str, &str); 5] = [
     (MICROPHONE_SECTION_TOP, "Microphone", ""),
+    (APP_SECTION_TOP, "App", "Look, startup and updates."),
     (BUBBLE_SECTION_TOP, "Floating bubble", "The small window on the desktop."),
     (FEEDBACK_SECTION_TOP, "Feedback", "Signals while you dictate."),
     (ENGINE_SECTION_TOP, "Speech engine", "Where the model runs and when it loads."),
-    (APP_SECTION_TOP, "App", "Look, startup and updates."),
 ];
 
 /// The bubble display button (opens the display popup menu), right of its label.
@@ -522,7 +522,7 @@ mod tests {
             assert_eq!(top + height + gap, next, "The block at {next} does not follow the one at {top}.");
         }
         let (last_top, last_height) = blocks[blocks.len() - 1];
-        assert_eq!(last_top, UPDATES_ROW_TOP, "The Updates row comes last.");
+        assert_eq!(last_top, PRELOAD_ROW_TOP, "The Preload row comes last.");
         assert!(SETTINGS_CONTENT_BOTTOM >= last_top + last_height);
     }
 }

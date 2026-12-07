@@ -255,15 +255,24 @@ The settings are grouped in five sections. They apply to every profile. The tab 
 | --- | --- | --- |
 | `Microphone` | The input device. *Windows default* follows the Windows sound settings, even while the app runs. | Windows default |
 
+#### App
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `Theme` | The colors of the bubble, the application window, the menus and the tray icon: *Classic* (blue-gray with a blue accent) or *Monokai*. A change applies right away. | Classic |
+| `Start with Windows` | Starts the app after sign-in. | Off |
+| `Check for updates automatically` | Looks for a new version on GitHub 15 s after the start and then every hour. Off: only *Check now* looks. | Off |
+| `Updates` | The update state, e.g. *Up to date, checked 14:02.* **Check now** looks right away. With a new version available, a click on the state opens the [update panel](#updates). | - |
+
 #### Floating bubble
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `Show floating bubble` | Off keeps the app in the tray only. | On |
 | `Bubble click opens window` | Off makes a click on the bubble start and stop the dictation instead. | On |
-| `Bubble position` | One of six presets: top or bottom, each left, center or right. Click the spot on the small picture of the screen. | Bottom right |
 | `Bubble display` | What the bubble shows: *Waveform* (the live microphone level) or *Ticker* (a wider bubble with the recognized words scrolling over the dimmed waveform). | Waveform |
 | `Waveform animation` | Shows the live microphone level in the bubble while recording. | On |
+| `Bubble position` | One of six presets: top or bottom, each left, center or right. Click the spot on the small picture of the screen. | Bottom right |
 
 With *Bubble display* set to *Ticker*, the bubble is wider and the recognized words scroll through it while you speak:
 
@@ -284,17 +293,6 @@ With *Bubble display* set to *Ticker*, the bubble is wider and the recognized wo
 | `Preload the model` | The model of the selected profile is loaded at startup and kept in memory, so the first dictation starts right away. Turn it off to keep about 2.5 GB of RAM free while you are not dictating. The model then loads when you start the first dictation. | On |
 
 The line under *Speech model* on the *Dictation* tab shows the device in use. Each entry on the *History* tab shows the device and the processing time, so you can compare both on your machine. An integrated GPU is not necessarily faster than the CPU.
-
-#### App
-
-| Setting | Meaning | Default |
-| --- | --- | --- |
-| `Theme` | The colors of the bubble, the application window, the menus and the tray icon: *Classic* (blue-gray with a blue accent) or *Monokai*. A change applies right away. | Classic |
-| `Start with Windows` | Starts the app after sign-in. | Off |
-| `Check for updates automatically` | Looks for a new version on GitHub 15 s after the start and then every hour. Off: only *Check now* looks. | Off |
-| `Updates` | The update state, e.g. *Up to date, checked 14:02.* **Check now** looks right away. With a new version available, a click on the state opens the [update panel](#updates). | - |
-
-
 
 ### Updates
 
