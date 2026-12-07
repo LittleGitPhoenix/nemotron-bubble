@@ -346,15 +346,10 @@ pub(crate) fn settings_tab_rect(tab: usize) -> RectI {
     }
 }
 
-/// The row of a switch on the Settings tab: the switches below the microphone, and
-/// the automatic update check. The Dictation tab places its own, see `dictation_layout`.
+/// The row of a switch on the Settings tab, see `SETTINGS_TAB_TOGGLES`. The Dictation
+/// tab places its own, see `dictation_layout`.
 pub(crate) fn toggle_rect(id: usize) -> RectI {
-    let top = if id == SETTINGS_TOGGLE_AUTO_UPDATE {
-        AUTO_UPDATE_ROW_TOP
-    } else {
-        settings_row_top(SETTINGS_TAB_TOGGLES.iter().position(|t| *t == id).unwrap_or(0))
-    };
-    option_row_rect(top)
+    option_row_rect(settings_toggle_row_top(id).unwrap_or_default())
 }
 
 /// Switch the application window to `tab`.

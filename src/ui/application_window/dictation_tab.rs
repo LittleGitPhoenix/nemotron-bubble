@@ -6,20 +6,12 @@
 use crate::*;
 
 // Layout in content coordinates, which equal window coordinates at scroll offset 0.
-pub(crate) const COMPUTE_SECTION_TOP: i32 = 132;
+pub(crate) const COMPUTE_SECTION_TOP: i32 = FIRST_SECTION_TOP;
 pub(crate) const MODEL_SECTION_TOP: i32 = 230;
 /// The model list: one row per ModelChoice::ALL entry below the section heading.
 pub(crate) const MODEL_ROWS_TOP: i32 = MODEL_SECTION_TOP + 48;
 pub(crate) const MODEL_ROW_H: i32 = 78;
 const MODEL_ROWS_BOTTOM: i32 = MODEL_ROWS_TOP + ModelChoice::ALL.len() as i32 * MODEL_ROW_H;
-/// Height of a switch or drop-down row, like on the Settings tab.
-const OPTION_ROW_H: i32 = 49;
-/// A section heading (title and detail line) before its rows.
-const SECTION_HEADING_H: i32 = 46;
-/// A segmented control below a section heading (see `section_track_rect`).
-const SECTION_TRACK_H: i32 = 86;
-/// Space between sections. The divider sits in its middle.
-const SECTION_GAP: i32 = 14;
 const LANGUAGE_BUTTON_WIDTH: i32 = 140;
 // The auto-stop button fits its widest value ("5 min") plus padding.
 const AUTO_STOP_BUTTON_WIDTH: i32 = 88;
@@ -640,9 +632,7 @@ pub(crate) unsafe fn draw_dictation_text(
     }
 
     // Speech model: heading with what is loaded, Check button, one row per model
-    SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, colorref(colors.heading_text));
-    text_left(dc, "Speech model", WINDOW_INNER_LEFT, MODEL_SECTION_TOP + 1 + dy, 150, 20);
+    section_title(dc, "Speech model", MODEL_SECTION_TOP + 1 + dy, 150);
     SelectObject(dc, small_font() as _);
     SetTextColor(dc, colorref(colors.detail_text));
     let check = check_updates_rect();

@@ -2,7 +2,20 @@
 
 use crate::*;
 
-/// Title and detail line of a section (its control sits below them).
+// The layout of the scrolling tabs (Dictation, Settings) in content coordinates.
+/// The heading of the first section, 14 px below the card's top edge.
+pub(crate) const FIRST_SECTION_TOP: i32 = WINDOW_CARD_TOP + 14;
+/// Height of a switch or drop-down row.
+pub(crate) const OPTION_ROW_H: i32 = 49;
+/// A section heading (title and detail line) before its rows.
+pub(crate) const SECTION_HEADING_H: i32 = 46;
+/// A title and detail line with a full-width control below them (see `section_track_rect`).
+pub(crate) const SECTION_TRACK_H: i32 = 86;
+/// Space between sections. The divider sits in its middle.
+pub(crate) const SECTION_GAP: i32 = 14;
+
+/// Title and detail line of a section that dividers separate from the others (its
+/// control sits below them). The title stands out in the section color, semibold.
 pub(crate) unsafe fn section_heading(dc: HDC, top: i32, title: &str, detail: &str) {
     section_heading_colored(dc, top, title, detail, theme().detail_text);
 }
@@ -10,11 +23,28 @@ pub(crate) unsafe fn section_heading(dc: HDC, top: i32, title: &str, detail: &st
 /// Like `section_heading`, with the detail line in `color`, e.g. for a note.
 pub(crate) unsafe fn section_heading_colored(dc: HDC, top: i32, title: &str, detail: &str, color: Rgb) {
     let width = WINDOW_INNER_RIGHT - WINDOW_INNER_LEFT;
+    section_title(dc, title, top, width);
+    SelectObject(dc, small_font() as _);
+    SetTextColor(dc, colorref(color));
+    text_left(dc, detail, WINDOW_INNER_LEFT, top + 20, width, 18);
+}
+
+/// The title of a section at `top`, `width` wide, see `section_heading`.
+pub(crate) unsafe fn section_title(dc: HDC, title: &str, top: i32, width: i32) {
+    SelectObject(dc, heading_font() as _);
+    SetTextColor(dc, colorref(theme().section_text));
+    text_left(dc, title, WINDOW_INNER_LEFT, top, width, 20);
+}
+
+/// Title and detail line of a row whose control sits below them as wide as the card,
+/// like the Microphone row on the Settings tab.
+pub(crate) unsafe fn plain_heading(dc: HDC, top: i32, title: &str, detail: &str) {
+    let width = WINDOW_INNER_RIGHT - WINDOW_INNER_LEFT;
     SelectObject(dc, ui_font() as _);
     SetTextColor(dc, colorref(theme().heading_text));
     text_left(dc, title, WINDOW_INNER_LEFT, top, width, 20);
     SelectObject(dc, small_font() as _);
-    SetTextColor(dc, colorref(color));
+    SetTextColor(dc, colorref(theme().detail_text));
     text_left(dc, detail, WINDOW_INNER_LEFT, top + 20, width, 18);
 }
 

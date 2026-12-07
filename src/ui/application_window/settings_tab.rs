@@ -1,14 +1,31 @@
-//! The Settings tab: global shortcut, microphone, app behavior, the floating bubble
-//! options, theme and updates. Everything about a dictation itself is on the
-//! Dictation tab. The tab is taller than the card, so it scrolls.
+//! The Settings tab in four sections: Input (global shortcut, microphone), Floating
+//! bubble, Feedback (sounds, tray icon) and App (theme, autostart, updates).
+//! Everything about a dictation itself is on the Dictation tab. The tab is taller
+//! than the card, so it scrolls.
 
 use crate::*;
 
 // Layout in content coordinates, which equal window coordinates at scroll offset 0.
-pub(crate) const MICROPHONE_SECTION_TOP: i32 = WINDOW_CARD_TOP + 62;
-pub(crate) const SETTINGS_TAB_TOGGLES_TOP: i32 = MICROPHONE_SECTION_TOP + 94;
-// The bubble position row follows the switches.
-pub(crate) const BUBBLE_POSITION_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len());
+// Input: the shortcut row, then the microphone with its full-width device button.
+pub(crate) const INPUT_SECTION_TOP: i32 = FIRST_SECTION_TOP;
+pub(crate) const SHORTCUT_ROW_TOP: i32 = INPUT_SECTION_TOP + SECTION_HEADING_H;
+pub(crate) const MICROPHONE_ROW_TOP: i32 = SHORTCUT_ROW_TOP + OPTION_ROW_H;
+// Floating bubble: two switches, the position picker, the display button and the
+// waveform switch.
+pub(crate) const BUBBLE_SECTION_TOP: i32 = MICROPHONE_ROW_TOP + SECTION_TRACK_H + SECTION_GAP;
+const BUBBLE_ROWS_TOP: i32 = BUBBLE_SECTION_TOP + SECTION_HEADING_H;
+pub(crate) const BUBBLE_POSITION_ROW_TOP: i32 = BUBBLE_ROWS_TOP + 2 * OPTION_ROW_H;
+pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = BUBBLE_POSITION_ROW_TOP + OPTION_ROW_H;
+const WAVEFORM_ROW_TOP: i32 = BUBBLE_DISPLAY_ROW_TOP + OPTION_ROW_H;
+// Feedback: two switches.
+pub(crate) const FEEDBACK_SECTION_TOP: i32 = WAVEFORM_ROW_TOP + OPTION_ROW_H + SECTION_GAP;
+const FEEDBACK_ROWS_TOP: i32 = FEEDBACK_SECTION_TOP + SECTION_HEADING_H;
+// App: the theme button, two switches and the Updates row with its state and the
+// Check now button.
+pub(crate) const APP_SECTION_TOP: i32 = FEEDBACK_ROWS_TOP + 2 * OPTION_ROW_H + SECTION_GAP;
+pub(crate) const THEME_ROW_TOP: i32 = APP_SECTION_TOP + SECTION_HEADING_H;
+const APP_SWITCHES_TOP: i32 = THEME_ROW_TOP + OPTION_ROW_H;
+pub(crate) const UPDATES_ROW_TOP: i32 = APP_SWITCHES_TOP + 2 * OPTION_ROW_H;
 // The visible part of the tab is the card. The rest is reached by scrolling.
 pub(crate) const SETTINGS_VIEW_TOP: i32 = WINDOW_CARD_TOP;
 pub(crate) const SETTINGS_VIEW_BOTTOM: i32 = WINDOW_HEIGHT - WINDOW_FOOTER_H;
@@ -18,15 +35,10 @@ const PICKER_WIDTH: i32 = 96;
 const PICKER_HEIGHT: i32 = 42;
 const PICKER_TASKBAR_HEIGHT: i32 = 6;
 const PICKER_COLUMNS: i32 = 3;
-// The bubble display row follows the bubble position row, the theme row follows
-// that. Both buttons fit their widest value ("Waveform", "Monokai") plus padding.
-pub(crate) const BUBBLE_DISPLAY_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 1);
-pub(crate) const THEME_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 2);
+// The bubble display and theme buttons fit their widest value ("Waveform",
+// "Monokai") plus padding.
 const THEME_BUTTON_WIDTH: i32 = 116;
-// App updates come last: the switch for automatic checks, then the Updates row
-// with its state and the Check now button.
-pub(crate) const AUTO_UPDATE_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 3);
-pub(crate) const UPDATES_ROW_TOP: i32 = settings_row_top(SETTINGS_TAB_TOGGLES.len() + 4);
+const SHORTCUT_BUTTON_WIDTH: i32 = 150;
 const CHECK_NOW_BUTTON_WIDTH: i32 = 116;
 // Bottom of the content: the Updates row plus the card's padding.
 pub(crate) const SETTINGS_CONTENT_BOTTOM: i32 = UPDATES_ROW_TOP + 44 + 12;
@@ -131,41 +143,50 @@ pub(crate) unsafe fn show_microphone_menu(app: &Arc<AppState>) {
     show_menu_below(app, menu, settings_on_screen(app, settings_microphone_rect()));
 }
 
-/// The clickable shortcut-rebind button at the top of the Settings tab.
+/// The clickable shortcut-rebind button, right of its label.
 pub(crate) fn settings_shortcut_rect() -> RectI {
     RectI {
-        left: WINDOW_INNER_RIGHT - 150,
-        top: WINDOW_CARD_TOP + 12,
+        left: WINDOW_INNER_RIGHT - SHORTCUT_BUTTON_WIDTH,
+        top: SHORTCUT_ROW_TOP + 5,
         right: WINDOW_INNER_RIGHT,
-        bottom: WINDOW_CARD_TOP + 46,
+        bottom: SHORTCUT_ROW_TOP + 39,
     }
 }
 
 /// The full-width microphone button (opens the device popup menu).
 pub(crate) fn settings_microphone_rect() -> RectI {
-    section_track_rect(MICROPHONE_SECTION_TOP)
+    section_track_rect(MICROPHONE_ROW_TOP)
 }
 
-/// The toggles of the Settings tab, top to bottom. The bubble settings come last,
-/// followed by the bubble position row.
-pub(crate) const SETTINGS_TAB_TOGGLES: [usize; 6] = [
-    SETTINGS_TOGGLE_STARTUP,
-    SETTINGS_TOGGLE_SOUNDS,
-    SETTINGS_TOGGLE_WAVEFORM,
-    SETTINGS_TOGGLE_TRAY_WAVEFORM,
-    SETTINGS_TOGGLE_FLOATING_BUBBLE,
-    SETTINGS_TOGGLE_BUBBLE_CLICK_WINDOW,
+/// The switches of the Settings tab with the content y of their rows, top to bottom.
+/// The others are on the Dictation tab.
+pub(crate) const SETTINGS_TAB_TOGGLES: [(usize, i32); 7] = [
+    (SETTINGS_TOGGLE_FLOATING_BUBBLE, BUBBLE_ROWS_TOP),
+    (SETTINGS_TOGGLE_BUBBLE_CLICK_WINDOW, BUBBLE_ROWS_TOP + OPTION_ROW_H),
+    (SETTINGS_TOGGLE_WAVEFORM, WAVEFORM_ROW_TOP),
+    (SETTINGS_TOGGLE_SOUNDS, FEEDBACK_ROWS_TOP),
+    (SETTINGS_TOGGLE_TRAY_WAVEFORM, FEEDBACK_ROWS_TOP + OPTION_ROW_H),
+    (SETTINGS_TOGGLE_STARTUP, APP_SWITCHES_TOP),
+    (SETTINGS_TOGGLE_AUTO_UPDATE, APP_SWITCHES_TOP + OPTION_ROW_H),
 ];
+
+/// Content y of the row of the switch `id` when it is on the Settings tab.
+pub(crate) fn settings_toggle_row_top(id: usize) -> Option<i32> {
+    SETTINGS_TAB_TOGGLES.iter().find(|(toggle, _)| *toggle == id).map(|(_, top)| *top)
+}
 
 /// Whether the switch `id` is on the Settings tab (the others are on the Dictation tab).
 fn on_settings_tab(id: usize) -> bool {
-    SETTINGS_TAB_TOGGLES.contains(&id) || id == SETTINGS_TOGGLE_AUTO_UPDATE
+    settings_toggle_row_top(id).is_some()
 }
 
-/// Content y of the row at `index` in the list of switches and drop-down rows.
-pub(crate) const fn settings_row_top(index: usize) -> i32 {
-    SETTINGS_TAB_TOGGLES_TOP + index as i32 * 49
-}
+/// The section headings of the Settings tab: content y, title and detail line.
+const SETTINGS_SECTIONS: [(i32, &str, &str); 4] = [
+    (INPUT_SECTION_TOP, "Input", "How a dictation starts and what it hears."),
+    (BUBBLE_SECTION_TOP, "Floating bubble", "The small window on the desktop."),
+    (FEEDBACK_SECTION_TOP, "Feedback", "Signals while you dictate."),
+    (APP_SECTION_TOP, "App", "Look, startup and updates."),
+];
 
 /// The bubble display button (opens the display popup menu), right of its label.
 pub(crate) fn settings_bubble_display_rect() -> RectI {
@@ -299,7 +320,7 @@ pub(crate) fn handle_settings_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
     let Some(y) = settings_content_y(app, y) else {
         return;
     };
-    for id in SETTINGS_TAB_TOGGLES.into_iter().chain([SETTINGS_TOGGLE_AUTO_UPDATE]) {
+    for (id, _) in SETTINGS_TAB_TOGGLES {
         if toggle_rect(id).contains(x, y) {
             toggle_setting(app, id);
             return;
@@ -345,6 +366,10 @@ pub(crate) fn draw_settings_tab_shapes(
         // Drawing into the card's rows only clips everything scrolled out of it.
         let card = &mut buf[start..end];
         let dy = -view.scroll - SETTINGS_VIEW_TOP;
+        // A divider in the gap before every section but the first.
+        for (top, _, _) in &SETTINGS_SECTIONS[1..] {
+            draw_divider(card, cw, view_h, top - SECTION_GAP / 2 + dy);
+        }
         // shortcut rebind button (accent while capturing)
         draw_button_bg(card, cw, view_h, settings_shortcut_rect().shifted(dy), capturing);
         draw_button_bg(card, cw, view_h, settings_microphone_rect().shifted(dy), false);
@@ -387,13 +412,12 @@ pub(crate) unsafe fn draw_settings_tab_text(
     IntersectClipRect(dc, WINDOW_CARD_LEFT, SETTINGS_VIEW_TOP, WINDOW_WIDTH - WINDOW_CARD_LEFT, SETTINGS_VIEW_BOTTOM);
 
     let colors = theme();
+    for (top, title, detail) in SETTINGS_SECTIONS {
+        section_heading(dc, top + dy, title, detail);
+    }
+
     // shortcut row
-    SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, colorref(colors.heading_text));
-    text_left(dc, "Global shortcut", 40, WINDOW_CARD_TOP + 13 + dy, 160, 20);
-    SelectObject(dc, small_font() as _);
-    SetTextColor(dc, colorref(colors.detail_text));
-    text_left(dc, "Click, then press your keys.", 40, WINDOW_CARD_TOP + 33 + dy, 160, 18);
+    row_label(dc, SHORTCUT_ROW_TOP + dy, "Global shortcut", "Click, then press your keys.");
     SelectObject(dc, ui_font() as _);
     // The button is a primary one while capturing.
     SetTextColor(dc, colorref(colors.button_colors(capturing).1));
@@ -409,7 +433,7 @@ pub(crate) unsafe fn draw_settings_tab_text(
         Some(name) => format!("In use: {name}."),
         None => "No microphone is open.".to_string(),
     };
-    section_heading(dc, MICROPHONE_SECTION_TOP + dy, "Microphone", &in_use);
+    plain_heading(dc, MICROPHONE_ROW_TOP + 1 + dy, "Microphone", &in_use);
     let button = settings_microphone_rect().shifted(dy);
     SelectObject(dc, ui_font() as _);
     SetTextColor(dc, colorref(colors.bright_text));
@@ -477,4 +501,30 @@ pub(crate) unsafe fn draw_settings_tab_text(
 /// Title and detail line of a row at `row_top` whose control sits on the right.
 unsafe fn row_label(dc: HDC, row_top: i32, title: &str, detail: &str) {
     row_label_colored(dc, row_top, title, detail, theme().detail_text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_and_rows_follow_each_other_without_gaps_or_overlaps() {
+        // (top, height) of every heading and row. A section starts one gap below the
+        // end of the previous one.
+        let mut blocks: Vec<(i32, i32)> = SETTINGS_SECTIONS.iter().map(|(top, _, _)| (*top, SECTION_HEADING_H)).collect();
+        blocks.extend(SETTINGS_TAB_TOGGLES.iter().map(|(_, top)| (*top, OPTION_ROW_H)));
+        blocks.extend([SHORTCUT_ROW_TOP, BUBBLE_POSITION_ROW_TOP, BUBBLE_DISPLAY_ROW_TOP, THEME_ROW_TOP, UPDATES_ROW_TOP].map(|top| (top, OPTION_ROW_H)));
+        blocks.push((MICROPHONE_ROW_TOP, SECTION_TRACK_H));
+        blocks.sort();
+
+        assert_eq!(blocks[0].0, FIRST_SECTION_TOP);
+        for pair in blocks.windows(2) {
+            let ((top, height), (next, _)) = (pair[0], pair[1]);
+            let gap = if SETTINGS_SECTIONS.iter().any(|(section, _, _)| *section == next) { SECTION_GAP } else { 0 };
+            assert_eq!(top + height + gap, next, "The block at {next} does not follow the one at {top}.");
+        }
+        let (last_top, last_height) = blocks[blocks.len() - 1];
+        assert_eq!(last_top, UPDATES_ROW_TOP, "The Updates row comes last.");
+        assert!(SETTINGS_CONTENT_BOTTOM >= last_top + last_height);
+    }
 }

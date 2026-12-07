@@ -22,8 +22,11 @@ pub(crate) struct Theme {
 
     // --- application window: texts ---
     pub(crate) title_text: Rgb,
-    /// Titles of rows and sections.
+    /// Titles of rows.
     pub(crate) heading_text: Rgb,
+    /// Titles of the sections that dividers separate, e.g. on the Dictation tab. They
+    /// are drawn semibold (`heading_font`).
+    pub(crate) section_text: Rgb,
     /// The active tab, values and the labels of normal buttons.
     pub(crate) bright_text: Rgb,
     /// The detail line below a row's title.
@@ -147,6 +150,7 @@ pub(crate) const CLASSIC: Theme = Theme {
 
     title_text: (237, 241, 247),
     heading_text: (233, 238, 244),
+    section_text: (233, 238, 244),
     bright_text: (245, 248, 252),
     detail_text: (124, 134, 148),
     status_text: (140, 150, 164),
@@ -250,6 +254,7 @@ pub(crate) const MONOKAI: Theme = Theme {
 
     title_text: MONOKAI_FOREGROUND,
     heading_text: MONOKAI_FOREGROUND,
+    section_text: MONOKAI_GREEN,
     bright_text: MONOKAI_FOREGROUND,
     detail_text: MONOKAI_PREPROCESSOR,
     status_text: MONOKAI_PREPROCESSOR,
@@ -371,7 +376,13 @@ mod tests {
             let theme = choice.colors();
             let name = choice.label();
             for surface in [theme.card.0, theme.card.1, theme.window_background.0, theme.window_background.1] {
-                for (role, text) in [("title", theme.title_text), ("heading", theme.heading_text), ("bright", theme.bright_text)] {
+                let texts = [
+                    ("title", theme.title_text),
+                    ("heading", theme.heading_text),
+                    ("section", theme.section_text),
+                    ("bright", theme.bright_text),
+                ];
+                for (role, text) in texts {
                     assert!(contrast(text, surface) >= 7.0, "{name}: {role} text is hard to read.");
                 }
                 assert!(contrast(theme.detail_text, surface) >= 4.0, "{name}: detail text is hard to read.");

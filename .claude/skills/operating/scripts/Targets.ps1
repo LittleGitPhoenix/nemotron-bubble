@@ -7,7 +7,7 @@
 # Dictation tab below the model list depend on the selected model and output (see
 # Get-DictationTargets), so Invoke-Target.ps1 computes them from the instance's settings.json.
 
-$script:SettingsTabMaxScroll = 40 # SETTINGS_CONTENT_BOTTOM (820) - SETTINGS_VIEW_BOTTOM (780)
+$script:SettingsTabMaxScroll = 259 # SETTINGS_CONTENT_BOTTOM (1039) - SETTINGS_VIEW_BOTTOM (780)
 $script:ViewBottom = 780          # rows whose center lies below this need the tab scrolled down
 
 $script:Targets = [ordered]@{
@@ -35,15 +35,16 @@ $script:Targets = [ordered]@{
 	'CheckForUpdates'      = @{ Tab = 'Dictation'; X = 277; Y = 250 }
 	'Notice:Close'         = @{ Tab = 'Dictation'; X = 348; Y = 614 } # the ✕ of the model notice (shown when the selected model is missing)
 
-	# Settings tab (content coordinates)
-	'Shortcut'             = @{ Tab = 'Settings'; X = 277; Y = 147 } # starts or cancels the key capture
-	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 240 } # opens a popup menu
-	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 639 } # opens a popup menu (row 7, after the bubble position)
-	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 688 } # opens a popup menu (row 8)
-	# App updates at the end of the tab: row 9 (switch) and row 10 (state line and Check now)
-	'Toggle:AutoUpdate'    = @{ Tab = 'Settings'; X = 329; Y = 737 }
-	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 786 }
-	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 794 } # opens the update panel while a version is available
+	# Settings tab (content coordinates), in four sections (src/ui/application_window/settings_tab.rs).
+	# Input (heading 132): the shortcut row 178, the microphone row 227 with its button 44 px below.
+	'Shortcut'             = @{ Tab = 'Settings'; X = 277; Y = 200 } # starts or cancels the key capture
+	'Microphone'           = @{ Tab = 'Settings'; X = 196; Y = 287 } # opens a popup menu
+	# Floating bubble (heading 327): rows from 373, the display button in row 520.
+	'BubbleDisplay'        = @{ Tab = 'Settings'; X = 294; Y = 542 } # opens a popup menu
+	# App (heading 790): the theme row 836, switches 885 and 934, the Updates row 983.
+	'Theme'                = @{ Tab = 'Settings'; X = 294; Y = 858 } # opens a popup menu
+	'Updates:CheckNow'     = @{ Tab = 'Settings'; X = 294; Y = 1005 }
+	'Updates:State'        = @{ Tab = 'Settings'; X = 100; Y = 1013 } # opens the update panel while a version is available
 }
 
 # The model list of the Dictation tab: rows of 78 px from 278, in ModelChoice::ALL order. A click
@@ -60,20 +61,28 @@ for ($i = 0; $i -lt $modelNames.Count; $i++)
 	}
 }
 
-# The bubble position picker (96 x 42 px at 256,571, cells of 32 x 18 px), in
+# The bubble position picker (96 x 42 px at 256,474 in the row at 471, cells of 32 x 18 px), in
 # BubblePosition::ALL order: the top row left to right, then the bottom row.
 $spotNames = @('TopLeft', 'TopCenter', 'TopRight', 'BottomLeft', 'BottomCenter', 'BottomRight')
 for ($i = 0; $i -lt $spotNames.Count; $i++)
 {
-	$script:Targets["BubblePosition:$($spotNames[$i])"] = @{ Tab = 'Settings'; X = 272 + 32 * ($i % 3); Y = 580 + 18 * [Math]::Floor($i / 3) }
+	$script:Targets["BubblePosition:$($spotNames[$i])"] = @{ Tab = 'Settings'; X = 272 + 32 * ($i % 3); Y = 483 + 18 * [Math]::Floor($i / 3) }
 }
 
-# The switches of the Settings tab, in SETTINGS_TAB_TOGGLES order: row top 274 + 49 * row,
-# switch center 22 px below the row top.
-$toggleNames = @('StartWithWindows', 'Sounds', 'Waveform', 'TrayAnimation', 'FloatingBubble', 'BubbleClickOpensWindow')
-for ($i = 0; $i -lt $toggleNames.Count; $i++)
+# The switches of the Settings tab with their row tops (SETTINGS_TAB_TOGGLES), switch center
+# 22 px below the row top.
+$toggleRows = [ordered]@{
+	'FloatingBubble'         = 373
+	'BubbleClickOpensWindow' = 422
+	'Waveform'               = 569
+	'Sounds'                 = 678
+	'TrayAnimation'          = 727
+	'StartWithWindows'       = 885
+	'AutoUpdate'             = 934
+}
+foreach ($toggle in $toggleRows.GetEnumerator())
 {
-	$script:Targets["Toggle:$($toggleNames[$i])"] = @{ Tab = 'Settings'; X = 329; Y = 274 + 49 * $i + 22 }
+	$script:Targets["Toggle:$($toggle.Key)"] = @{ Tab = 'Settings'; X = 329; Y = $toggle.Value + 22 }
 }
 
 # The rows of the Dictation tab below the model list, as dictation_layout() places them for the

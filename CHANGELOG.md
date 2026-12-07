@@ -13,6 +13,8 @@ ___
 ### Changed
 
 - While the text is refined, the bubble in the *Waveform* display now also shows a gently pulsing *Refining* over its dimmed bars. The wider *Ticker* display keeps showing *Refining the text...*.
+- The section headings of the *Dictation* tab (*Processing*, *Speech model*, *Options*, *Output*, *Recording*) and of the newly grouped *Settings* tab are semibold, and green in the *Monokai* theme, so they stand out from the rows below them.
+- The *Settings* tab is grouped in four sections like the *Dictation* tab: *Input* (*Global shortcut*, *Microphone*), *Floating bubble* (*Show floating bubble*, *Bubble click opens window*, *Bubble position*, *Bubble display*, *Waveform animation*), *Feedback* (*Soft sound cues*, *Animate the tray icon*) and *App* (*Theme*, *Start with Windows*, *Check for updates automatically*, *Updates*).
 
 ### Fixed
 

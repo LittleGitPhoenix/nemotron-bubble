@@ -84,7 +84,7 @@ The coordinates mirror the layout constants in `src/ui/application_window/*.rs`.
 - Without `-UseModels` the test copy has no models. That is the right state for testing downloads (2.5 GB per model, so check the connection speed first). With `-UseModels` the models are the user's: never download, update or edit them in such a test, because an update writes where the model was found.
 - `preload_model` defaults to false in test copies, so no 2.5 GB load happens unless a test needs it. Load time is about 2 s on the CPU. Wait with `Get-State.ps1 -WaitFor 'Nemotron loaded'`.
 - The app is not DPI-aware. Click coordinates are always the layout constants. On a scaled display, screenshot pixels can differ from them.
-- The Dictation and Settings tabs scroll (Settings by up to 40 px, Dictation by more, depending on the rows shown). `Invoke-Target.ps1` scrolls to the top or bottom before clicking a target on them. Clicks outside the card are ignored.
+- The Dictation and Settings tabs scroll (Settings by up to 259 px, Dictation by more, depending on the rows shown). `Invoke-Target.ps1` scrolls to the top or bottom before clicking a target on them. Clicks outside the card are ignored.
 - **Cannot be tested from a script**: the global hotkey, real dictation, microphone input, typing into other apps, hover effects. Say so and ask the user to try them.
 - `--self-test` needs no UI: `Start-Nemotron.ps1 -NoStart -UseModels`, then run `<dir>\nemotron-bubble.exe --self-test` with the working directory it prints.
 

@@ -230,25 +230,44 @@ Typed text cannot be replaced by the refined one, so *Type live* is not availabl
 
 ### Settings
 
+The settings are grouped in four sections. The tab scrolls with the mouse wheel or the scrollbar.
+
+#### Input
+
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `Global shortcut` | Click it and press the new combo (Ctrl / Alt / Shift + key). | `Ctrl+Space` |
 | `Microphone` | The input device. *Windows default* follows the Windows sound settings, even while the app runs. | Windows default |
-| `Start with Windows` | Starts the app after sign-in. | Off |
-| `Soft sound cues` | Short, quiet chimes at start and stop. | On |
-| `Waveform animation` | Shows the live microphone level in the bubble while recording. | On |
-| `Animate the tray icon` | Lets the tray icon pulse while you speak. | On |
+
+#### Floating bubble
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
 | `Show floating bubble` | Off keeps the app in the tray only. | On |
 | `Bubble click opens window` | Off makes a click on the bubble start and stop the dictation instead. | On |
 | `Bubble position` | One of six presets: top or bottom, each left, center or right. Click the spot on the small picture of the screen. | Bottom right |
 | `Bubble display` | What the bubble shows: *Waveform* (the live microphone level) or *Ticker* (a wider bubble with the recognized words scrolling over the dimmed waveform). | Waveform |
-| `Theme` | The colors of the bubble, the application window, the menus and the tray icon: *Classic* (blue-gray with a blue accent) or *Monokai*. A change applies right away. | Classic |
-| `Check for updates automatically` | Looks for a new version on GitHub 15 s after the start and then every hour. Off: only *Check now* looks. | Off |
-| `Updates` | The update state, e.g. *Up to date, checked 14:02.* **Check now** looks right away. With a new version available, a click on the state opens the [update panel](#updates). | - |
+| `Waveform animation` | Shows the live microphone level in the bubble while recording. | On |
 
 With *Bubble display* set to *Ticker*, the bubble is wider and the recognized words scroll through it while you speak:
 
 <img src="docs/bubble-ticker.png" width="300" alt="The bubble with the Ticker display" />
+
+#### Feedback
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `Soft sound cues` | Short, quiet chimes at start and stop. | On |
+| `Animate the tray icon` | Lets the tray icon pulse while you speak. | On |
+
+#### App
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `Theme` | The colors of the bubble, the application window, the menus and the tray icon: *Classic* (blue-gray with a blue accent) or *Monokai*. A change applies right away. | Classic |
+| `Start with Windows` | Starts the app after sign-in. | Off |
+| `Check for updates automatically` | Looks for a new version on GitHub 15 s after the start and then every hour. Off: only *Check now* looks. | Off |
+| `Updates` | The update state, e.g. *Up to date, checked 14:02.* **Check now** looks right away. With a new version available, a click on the state opens the [update panel](#updates). | - |
 
 
 

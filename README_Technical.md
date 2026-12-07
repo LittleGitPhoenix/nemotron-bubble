@@ -34,9 +34,9 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/ui/application_window/history_tab.rs` | The *History* tab |
 | `src/ui/application_window/dictation_tab.rs` | The *Dictation* tab: processing, model list with downloads, model options, output, recording. Its lower rows depend on the selected model (`dictation_layout`). |
 | `src/ui/application_window/model_notice.rs` | The note over the *Dictation* tab when the selected model is not installed |
-| `src/ui/application_window/settings_tab.rs` | The *Settings* tab |
+| `src/ui/application_window/settings_tab.rs` | The *Settings* tab in four sections: *Input*, *Floating bubble*, *Feedback* and *App* |
 | `src/ui/application_window/update_panel.rs` | The update panel over the card and the version pill in the footer |
-| `src/ui/application_window/widgets.rs` | Controls shared by the tabs: toggles, buttons, segmented controls, scrollbar |
+| `src/ui/application_window/widgets.rs` | Controls shared by the tabs: toggles, buttons, segmented controls, scrollbar, section headings, and the row and section heights of the scrolling tabs |
 | `src/ui/tray.rs` | Tray icon and tray menu |
 | `src/ui/menu.rs` | Popup menus in the colors of the theme. They stay native Win32 menus, but every entry is owner-drawn. |
 | `src/ui/window.rs` | Window class, message loop, message dispatch |
