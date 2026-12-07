@@ -33,7 +33,7 @@ jobs:
     steps:
 
       - name: <Setup> Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The windows-latest image ships rustup and the MSVC build tools. Only the stable toolchain is pinned.
       - name: <Setup> Rust toolchain
@@ -43,7 +43,7 @@ jobs:
           rustup default stable
 
       - name: <Setup> Cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
