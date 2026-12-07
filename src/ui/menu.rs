@@ -19,6 +19,9 @@ const MENU_TEXT_LEFT: i32 = 30;
 const MENU_TEXT_RIGHT_PADDING: i32 = 16;
 // Room for the chevron of an entry that opens a submenu.
 const MENU_SUBMENU_ARROW_WIDTH: i32 = 22;
+// Space between a tag chip and the text, and between the text and a shortcut.
+const MENU_TAG_GAP: i32 = 7;
+const MENU_SHORTCUT_GAP: i32 = 28;
 // Segoe MDL2 Assets glyphs.
 const GLYPH_CHECK_MARK: &str = "\u{E73E}";
 const GLYPH_CHEVRON_RIGHT: &str = "\u{E76C}";
@@ -31,8 +34,9 @@ static MENU_BACKGROUND_BRUSHES: [OnceCell<isize>; ThemeChoice::ALL.len()] = [con
 /// and WM_DRAWITEM as the item data.
 enum MenuEntry {
     /// With `accent`, the text is drawn in the accent color and the given icon-font
-    /// glyph sits in the check mark column.
-    Item { text: String, opens_submenu: bool, accent: Option<&'static str> },
+    /// glyph sits in the check mark column. A `tag` chip goes in front of the text, a
+    /// `shortcut` to the right end.
+    Item { text: String, opens_submenu: bool, accent: Option<&'static str>, tag: Option<String>, shortcut: Option<String> },
     Separator,
 }
 
@@ -58,6 +62,8 @@ pub(crate) unsafe fn append_menu_item(menu: HMENU, flags: MENU_ITEM_FLAGS, id: u
         text: text.to_string(),
         opens_submenu: flags & MF_POPUP != 0,
         accent: None,
+        tag: None,
+        shortcut: None,
     });
     AppendMenuW(menu, flags | MF_OWNERDRAW, id, entry as *const u16);
 }
@@ -69,8 +75,30 @@ pub(crate) unsafe fn append_accent_menu_item(menu: HMENU, id: usize, text: &str,
         text: text.to_string(),
         opens_submenu: false,
         accent: Some(glyph),
+        tag: None,
+        shortcut: None,
     });
     AppendMenuW(menu, MF_STRING | MF_OWNERDRAW, id, entry as *const u16);
+}
+
+/// Append an owner-drawn entry for a profile: its `tag` chip in front of `text` and
+/// its `shortcut`, if any, at the right end. `flags` may contain MF_CHECKED and MF_GRAYED.
+pub(crate) unsafe fn append_profile_menu_item(
+    menu: HMENU,
+    flags: MENU_ITEM_FLAGS,
+    id: usize,
+    tag: &str,
+    text: &str,
+    shortcut: Option<String>,
+) {
+    let entry = register_entry(MenuEntry::Item {
+        text: text.to_string(),
+        opens_submenu: false,
+        accent: None,
+        tag: Some(tag.to_string()),
+        shortcut,
+    });
+    AppendMenuW(menu, flags | MF_OWNERDRAW, id, entry as *const u16);
 }
 
 /// Append an owner-drawn separator line.
@@ -98,6 +126,17 @@ pub(crate) unsafe fn track_popup_menu(menu: HMENU, flags: TRACK_POPUP_MENU_FLAGS
     MENU_ENTRIES.with(|entries| entries.borrow_mut().clear());
 }
 
+/// The tag chip of a profile entry `height` tall, vertically centred.
+fn menu_tag_rect(tag: &str, height: i32) -> RectI {
+    let top = (height - 15) / 2;
+    RectI {
+        left: MENU_TEXT_LEFT,
+        top,
+        right: MENU_TEXT_LEFT + tag_width(tag),
+        bottom: top + 15,
+    }
+}
+
 /// Width of `text` in the menu font.
 unsafe fn text_width(text: &str) -> i32 {
     text_width_in(ui_font(), text)
@@ -111,11 +150,13 @@ pub(crate) unsafe fn measure_menu_item(lparam: LPARAM) -> bool {
         return false;
     }
     match &*(measure.itemData as *const MenuEntry) {
-        MenuEntry::Item { text, opens_submenu, .. } => {
+        MenuEntry::Item { text, opens_submenu, tag, shortcut, .. } => {
             let arrow = if *opens_submenu { MENU_SUBMENU_ARROW_WIDTH } else { 0 };
+            let tag = tag.as_deref().map_or(0, |tag| tag_width(tag) + MENU_TAG_GAP);
+            let shortcut = shortcut.as_deref().map_or(0, |shortcut| MENU_SHORTCUT_GAP + text_width_in(small_font(), shortcut));
             // Windows adds the width of a check mark itself, so leave that out.
             let check = GetSystemMetrics(SM_CXMENUCHECK) - 1;
-            let width = MENU_TEXT_LEFT + text_width(text) + MENU_TEXT_RIGHT_PADDING + arrow - check;
+            let width = MENU_TEXT_LEFT + tag + text_width(text) + shortcut + MENU_TEXT_RIGHT_PADDING + arrow - check;
             measure.itemWidth = width.max(0) as u32;
             measure.itemHeight = MENU_ITEM_HEIGHT as u32;
         }
@@ -164,8 +205,11 @@ pub(crate) unsafe fn draw_menu_item(lparam: LPARAM) -> bool {
             }
             MenuEntry::Item { .. } => {}
         }
+        if let MenuEntry::Item { tag: Some(tag), .. } = entry {
+            draw_tag_shape(buf, width, height, menu_tag_rect(tag, height));
+        }
     }
-    if let MenuEntry::Item { text, opens_submenu, accent } = entry {
+    if let MenuEntry::Item { text, opens_submenu, accent, tag, shortcut } = entry {
         let dc = canvas.hdc;
         SetBkMode(dc, TRANSPARENT as i32);
         let full = RectI {
@@ -191,9 +235,22 @@ pub(crate) unsafe fn draw_menu_item(lparam: LPARAM) -> bool {
             (false, Some(_)) => colors.update_accent,
             (false, None) => colors.heading_text,
         };
+        let mut text_left = MENU_TEXT_LEFT;
+        if let Some(tag) = tag {
+            let chip = menu_tag_rect(tag, height);
+            draw_tag_text(dc, tag, chip);
+            text_left = chip.right + MENU_TAG_GAP;
+        }
+        let mut text_end = width - MENU_TEXT_RIGHT_PADDING + 8 - if *opens_submenu { MENU_SUBMENU_ARROW_WIDTH } else { 0 };
+        if let Some(shortcut) = shortcut {
+            SelectObject(dc, small_font() as _);
+            SetTextColor(dc, colorref(colors.detail_text));
+            text_right(dc, shortcut, RectI { right: width - MENU_TEXT_RIGHT_PADDING, ..full });
+            text_end -= MENU_SHORTCUT_GAP + text_width_in(small_font(), shortcut) - 8;
+        }
+        SelectObject(dc, ui_font() as _);
         SetTextColor(dc, colorref(color));
-        let text_right = width - MENU_TEXT_RIGHT_PADDING + 8 - if *opens_submenu { MENU_SUBMENU_ARROW_WIDTH } else { 0 };
-        text_left_ellipsis(dc, text, RectI { left: MENU_TEXT_LEFT, right: text_right, ..full });
+        text_left_ellipsis(dc, text, RectI { left: text_left, right: text_end, ..full });
         if *opens_submenu {
             SelectObject(dc, icon_font() as _);
             SetTextColor(dc, colorref(if disabled { colors.detail_text } else { colors.muted_text }));

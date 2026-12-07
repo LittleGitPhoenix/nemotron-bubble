@@ -8,11 +8,12 @@ pub(crate) const IDM_START_STOP: usize = 1001;
 pub(crate) const IDM_SHOW_HIDE: usize = 1002;
 pub(crate) const IDM_QUIT: usize = 1004;
 pub(crate) const IDM_UPDATE: usize = 1005;
+pub(crate) const IDM_OPEN_WINDOW: usize = 1006;
 // Segoe MDL2 Assets "Up" arrow: the mark of an available update (tray menu, footer pill).
 pub(crate) const GLYPH_UPDATE: &str = "\u{E74A}";
-// Tray "Speech model" submenu: one id per ModelChoice, in ModelChoice::ALL order.
-pub(crate) const IDM_MODEL_BASE: usize = 1100;
-// "Language" menus (tray submenu and the popup in the application window): one id per LANGUAGES entry.
+// Profile menus (tray submenu and the bubble menu): one id per profile, in list order.
+pub(crate) const IDM_PROFILE_BASE: usize = 1100;
+// Language popup menu of the Dictation tab: one id per LANGUAGES entry.
 pub(crate) const IDM_LANG_BASE: usize = 1200;
 // Tray "Processing" submenu: one id per ComputeChoice, in ComputeChoice::ALL order.
 pub(crate) const IDM_COMPUTE_BASE: usize = 1300;
@@ -98,24 +99,7 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
         .get()
         .map(|app| app.recording.load(Ordering::SeqCst))
         .unwrap_or(false);
-
-    // "Speech model" submenu, current choice checked; locked while dictating.
     let menu_settings = APP.get().map(settings_snapshot).unwrap_or_default();
-    let current_model = menu_settings.model;
-    let downloads = APP.get().map(downloads_snapshot).unwrap_or_default();
-    let model_menu = CreatePopupMenu();
-    if model_menu != null_mut() {
-        for (index, choice) in ModelChoice::ALL.iter().enumerate() {
-            let mut flags = MF_STRING;
-            if *choice == current_model {
-                flags |= MF_CHECKED;
-            }
-            if recording || !model_choice_available(&menu_settings, *choice) || model_arriving(&downloads, *choice) {
-                flags |= MF_GRAYED;
-            }
-            append_menu_item(model_menu, flags, IDM_MODEL_BASE + index, choice.label());
-        }
-    }
 
     // The version heads the menu as information, Quit ends it like in other Windows apps.
     append_menu_item(menu, MF_STRING | MF_GRAYED, 0, &format!("Nemotron Bubble {APP_VERSION}"));
@@ -126,9 +110,14 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
     append_menu_separator(menu);
     append_menu_item(menu, MF_STRING, IDM_START_STOP, if recording { "Stop" } else { "Start" });
     append_menu_item(menu, MF_STRING, IDM_SHOW_HIDE, "Show / Hide Bubble");
-    if model_menu != null_mut() {
-        // Destroying the menu after it closed also destroys this attached submenu.
-        append_menu_item(menu, MF_POPUP, model_menu as usize, "Speech model");
+    // "Profile" submenu, the active profile checked. Destroying the menu after it
+    // closed also destroys the attached submenus.
+    let profile_menu = CreatePopupMenu();
+    if profile_menu != null_mut() {
+        append_profile_menu_items(profile_menu, &menu_settings, recording);
+        let labels = profile_labels(&menu_settings);
+        let text = format!("Profile: {}", labels.names[labels.active]);
+        append_menu_item(menu, MF_POPUP, profile_menu as usize, &text);
     }
     // "Processing" submenu: Auto / GPU / CPU, current one checked.
     let compute_menu = CreatePopupMenu();
@@ -143,25 +132,51 @@ pub(crate) unsafe fn show_tray_menu(hwnd: HWND) {
             }
             append_menu_item(compute_menu, flags, IDM_COMPUTE_BASE + index, choice.label());
         }
-    }
-    let language_menu = build_language_menu(&menu_settings, recording);
-    if language_menu != null_mut() {
-        let flags = if language_selectable(&menu_settings) {
-            MF_POPUP
-        } else {
-            MF_POPUP | MF_GRAYED
-        };
-        // The language the selected model uses, Auto-detect for one it does not offer.
-        let family = selected_model_traits(&menu_settings).map_or(ModelFamily::Nemotron, |traits| traits.family);
-        let text = format!("Language: {}", language_label(model_language(family, &menu_settings.language)));
-        append_menu_item(menu, flags, language_menu as usize, &text);
-    }
-    if compute_menu != null_mut() {
         let text = format!("Processing: {}", menu_settings.compute.label());
         append_menu_item(menu, MF_POPUP, compute_menu as usize, &text);
     }
     append_menu_separator(menu);
     append_menu_item(menu, MF_STRING, IDM_QUIT, "Quit");
+
+    let mut point: POINT = std::mem::zeroed();
+    GetCursorPos(&mut point);
+    SetForegroundWindow(hwnd);
+    track_popup_menu(menu, TPM_RIGHTBUTTON, point.x, point.y, hwnd);
+}
+
+/// One entry per profile with its tag and shortcut, the active one checked. Locked
+/// while dictating: a profile's shortcut switches during a dictation.
+pub(crate) unsafe fn append_profile_menu_items(menu: HMENU, settings: &AppSettings, recording: bool) {
+    let labels = profile_labels(settings);
+    for (index, name) in labels.names.iter().enumerate() {
+        let mut flags = MF_STRING;
+        if index == labels.active {
+            flags |= MF_CHECKED;
+        }
+        if recording {
+            flags |= MF_GRAYED;
+        }
+        let shortcut = labels.shortcuts[index].map(Shortcut::short_label);
+        append_profile_menu_item(menu, flags, IDM_PROFILE_BASE + index, &labels.tags[index], name, shortcut);
+    }
+}
+
+/// The menu of a right-click on the bubble: the profiles, then Start or Stop, the
+/// application window and hiding the bubble.
+pub(crate) unsafe fn show_bubble_menu(hwnd: HWND) {
+    let Some(app) = APP.get() else {
+        return;
+    };
+    let menu = CreatePopupMenu();
+    if menu == null_mut() {
+        return;
+    }
+    let recording = app.recording.load(Ordering::SeqCst);
+    append_profile_menu_items(menu, &settings_snapshot(app), recording);
+    append_menu_separator(menu);
+    append_menu_item(menu, MF_STRING, IDM_START_STOP, if recording { "Stop" } else { "Start" });
+    append_menu_item(menu, MF_STRING, IDM_OPEN_WINDOW, "Open window");
+    append_menu_item(menu, MF_STRING, IDM_SHOW_HIDE, "Hide bubble");
 
     let mut point: POINT = std::mem::zeroed();
     GetCursorPos(&mut point);

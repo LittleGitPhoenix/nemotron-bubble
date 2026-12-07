@@ -8,7 +8,7 @@
 //! | `bubble-ticker.png` | the ticker display of the bubble while dictating, with words over the dimmed waveform |
 //! | `demo.gif` | the waveform pulsing on a gradient, as a seamless loop |
 //! | `window-history.png`, `window-model.png`, `window-settings.png` | the tabs of the application window with demo data, split diagonally into *Classic* (top left) and *Monokai* (bottom right) |
-//! | `window-update.png` | the update panel over the Model tab, offering the next minor version |
+//! | `window-update.png` | the update panel over the Dictation tab, offering the next minor version |
 //!
 //! Run with `cargo run --release --features assets -- --render-assets docs`. The exe
 //! icon comes from `--render-icon assets/nemotron-bubble.ico`.
@@ -66,12 +66,13 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
             wave_enabled: true,
             mic_missing: false,
             wave_strength: TICKER_WAVE_STRENGTH,
+            tag: Some("EN"),
         };
         let mut buf = vec![0u32; (width * HEIGHT) as usize];
         paint_bubble_into(&mut buf, width, HEIGHT, 0.0, 0.0, &look);
         let text = "Hey team, quick update on the release. The new ticker shows the words";
         let shown = unsafe { text_width_in(ticker_font(), text) } as f32;
-        draw_ticker_text(&mut buf, width, HEIGHT, text, shown, 1.0);
+        draw_ticker_text(&mut buf, width, HEIGHT, text, shown, 1.0, Some("EN"));
         let (big, bw, bh) = upscale_premul(&buf, width as usize, HEIGHT as usize, 2);
         let rgba: Vec<u8> = big.iter().flat_map(|&p| unpremultiply(p)).collect();
         write_png(&dir.join("bubble-ticker.png"), bw as u32, bh as u32, &rgba)?;
@@ -106,15 +107,11 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
         let history = demo_history();
         let cw = WINDOW_WIDTH;
         let ch = WINDOW_HEIGHT;
-        // The Dictation tab shows Unified Multilingual with a language chosen, so the
-        // README shows the Language and Refine on stop rows.
-        let multilingual = AppSettings {
-            model: ModelChoice::UnifiedMultilingual,
-            language: "de".to_string(),
-            ..AppSettings::default()
-        };
-        let ready = ready_status(&AppSettings::default());
-        // window-update.png: the update panel over the Model tab, with the next minor version available.
+        // The Dictation tab shows three profiles with Unified Multilingual in German
+        // selected, so the README shows the Language and Refine on stop rows.
+        let multilingual = demo_profile_settings();
+        let ready = ready_status(&multilingual);
+        // window-update.png: the update panel over the Dictation tab, with the next minor version available.
         let current = semver::Version::parse(APP_VERSION)?;
         let next = semver::Version::new(current.major, current.minor + 1, 0);
         let update_offered = UpdateView {
@@ -205,7 +202,7 @@ pub(crate) fn render_assets(out_dir: &str) -> Result<()> {
                         &downloads,
                         None,
                         &update,
-                        false,
+                        None,
                         tab,
                     )
                 };
@@ -236,6 +233,7 @@ fn recording_look(wave: &[f32]) -> BubbleLook<'_> {
         wave_enabled: true,
         mic_missing: false,
         wave_strength: 1.0,
+        tag: Some("EN"),
     }
 }
 
@@ -581,4 +579,33 @@ pub(crate) fn write_gif(
         encoder.write_frame(&f)?;
     }
     Ok(())
+}
+
+/// Settings with the three profiles of the README: Unified English and Unified
+/// Multilingual in German with shortcuts, and Nemotron English typing live without
+/// one. The German one is active.
+#[cfg(feature = "assets")]
+fn demo_profile_settings() -> AppSettings {
+    let profile = |model, language: &str, shortcut| Profile {
+        model,
+        language: language.to_string(),
+        shortcut,
+        ..Profile::default()
+    };
+    let control_alt = MOD_CONTROL | MOD_ALT;
+    let mut german = profile(ModelChoice::UnifiedMultilingual, "de", Some(Shortcut { mods: control_alt, vk: 'D' as u32 }));
+    german.enter_stops_recording = true;
+    let mut live = profile(ModelChoice::English, "auto", None);
+    live.output = OutputMode::Live;
+    let mut settings = AppSettings {
+        profiles: vec![
+            profile(ModelChoice::UnifiedEnglish, "auto", Some(Shortcut { mods: control_alt, vk: 'E' as u32 })),
+            german,
+            live,
+        ],
+        active_profile: 1,
+        ..AppSettings::default()
+    };
+    settings.ensure_profiles(&serde_json::Value::Null);
+    settings
 }

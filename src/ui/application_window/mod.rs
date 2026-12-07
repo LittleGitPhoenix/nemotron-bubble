@@ -163,7 +163,11 @@ pub(crate) unsafe fn paint_application_window(hwnd: HWND) {
     if hdc == null_mut() {
         return;
     }
-    let capturing = app.capturing_hotkey.load(Ordering::SeqCst);
+    // The profile whose shortcut chip waits for keys.
+    let capturing = app
+        .capturing_hotkey
+        .load(Ordering::SeqCst)
+        .then(|| app.capture_profile.load(Ordering::SeqCst));
     let (status, model_status, model_notice) = {
         let ui = lock_ui(app);
         (ui.status.clone(), ui.model_status.clone(), ui.model_notice)
@@ -346,15 +350,10 @@ pub(crate) fn settings_tab_rect(tab: usize) -> RectI {
     }
 }
 
-/// The row of a switch on the Settings tab: the switches below the microphone, and
-/// the automatic update check. The Dictation tab places its own, see `dictation_layout`.
+/// The row of a switch on the Settings tab, see `SETTINGS_TAB_TOGGLES`. The Dictation
+/// tab places its own, see `dictation_layout`.
 pub(crate) fn toggle_rect(id: usize) -> RectI {
-    let top = if id == SETTINGS_TOGGLE_AUTO_UPDATE {
-        AUTO_UPDATE_ROW_TOP
-    } else {
-        settings_row_top(SETTINGS_TAB_TOGGLES.iter().position(|t| *t == id).unwrap_or(0))
-    };
-    option_row_rect(top)
+    option_row_rect(settings_toggle_row_top(id).unwrap_or_default())
 }
 
 /// Switch the application window to `tab`.
@@ -493,8 +492,8 @@ pub(crate) fn handle_application_window_click(x: i32, y: i32) {
         return;
     }
 
-    // Shortcut rebind button: click to begin capture, click again to cancel.
-    if tab == TAB_SETTINGS && handle_shortcut_click(app, x, y) {
+    // Shortcut chip of a profile: click to begin capture, click again to cancel.
+    if tab == TAB_MODEL && handle_profile_shortcut_click(app, x, y) {
         return;
     }
     // Any other click ends an in-progress capture before doing its thing.
@@ -530,7 +529,8 @@ pub(crate) fn handle_application_window_click(x: i32, y: i32) {
                 handle_dictation_tab_click(app, x, y);
             }
         }
-        _ => handle_settings_tab_click(app, x, y),
+        TAB_SETTINGS => handle_settings_tab_click(app, x, y),
+        _ => {}
     }
 }
 
@@ -544,7 +544,7 @@ pub(crate) struct WindowLayout {
 
 /// Render the entire application window into a canvas: the frame (header, tab bar,
 /// card, version footer) and the content of the active `tab`. `status` is the latest
-/// status message, shown under the title. `model_notice` is drawn over the Model tab.
+/// status message, shown under the title. `model_notice` is drawn over the Dictation tab.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn render_application_window(
     canvas: &mut Canvas,
@@ -557,7 +557,7 @@ pub(crate) unsafe fn render_application_window(
     downloads: &[ModelDownloadState],
     model_notice: Option<ModelNotice>,
     update: &UpdateView,
-    capturing: bool,
+    capturing: Option<usize>,
     tab: usize,
 ) -> WindowLayout {
     let rows = setting_rows(settings);
@@ -602,8 +602,8 @@ pub(crate) unsafe fn render_application_window(
 
         match tab {
             TAB_HISTORY => draw_history_shapes(buf, cw, ch, &list),
-            TAB_MODEL => draw_dictation_shapes(buf, cw, ch, settings, downloads, dictation_scroll),
-            _ => draw_settings_tab_shapes(buf, cw, ch, settings, &rows, settings_view, update, capturing),
+            TAB_MODEL => draw_dictation_shapes(buf, cw, ch, settings, downloads, dictation_scroll, capturing),
+            _ => draw_settings_tab_shapes(buf, cw, ch, settings, &rows, settings_view, update),
         }
 
         if let Some(pending) = update.pending() {
@@ -660,10 +660,10 @@ pub(crate) unsafe fn render_application_window(
 
     match tab {
         TAB_HISTORY => draw_history_text(dc, history, &mut list),
-        TAB_MODEL => draw_dictation_text(dc, settings, model_status, &rows, downloads, dictation_scroll),
-        _ => draw_settings_tab_text(dc, settings, &rows, settings_view, update, capturing),
+        TAB_MODEL => draw_dictation_text(dc, settings, model_status, &rows, downloads, dictation_scroll, capturing),
+        _ => draw_settings_tab_text(dc, settings, &rows, settings_view, update),
     }
-    // The model notice goes on top of the finished Model tab, so its scrim dims
+    // The model notice goes on top of the finished Dictation tab, so its scrim dims
     // the tab's texts too: shapes into the pixels (after GDI is done), then its texts.
     if let Some(notice) = &notice {
         GdiFlush();

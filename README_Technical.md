@@ -20,8 +20,10 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/update.rs` | App updates from GitHub: update check, download, verification, installation and restart |
 | `src/engine.rs` | The speech engine thread (dictation, refining, delivering the text) and recording control |
 | `src/audio.rs` | Microphone selection, capture and resampling to 16 kHz |
-| `src/output.rs` | Clipboard, Ctrl+V and Unicode keystrokes |
-| `src/hotkey.rs` | The global shortcut |
+| `src/output.rs` | Pasting with Ctrl+V and typing with Unicode keystrokes |
+| `src/clipboard.rs` | Copying text, saving and restoring the clipboard around a paste |
+| `src/profile.rs` | Profiles: the data, generated names, tags and summaries, selecting, adding and removing, and the shortcut of each profile (registration and the start, stop and switch logic) |
+| `src/hotkey.rs` | Shortcut labels, capturing a profile's shortcut (with the AltGr check) and the Enter hotkey while dictating |
 | `src/sound.rs` | Start and stop sound cues |
 | `src/diagnostics.rs` | Log file, crash logger, message boxes |
 | `src/util.rs` | Small Win32 helpers |
@@ -33,9 +35,9 @@ Nemotron Bubble is a Rust app built directly on the Win32 API. There is no Elect
 | `src/ui/application_window/history_tab.rs` | The *History* tab |
 | `src/ui/application_window/dictation_tab.rs` | The *Dictation* tab: processing, model list with downloads, model options, output, recording. Its lower rows depend on the selected model (`dictation_layout`). |
 | `src/ui/application_window/model_notice.rs` | The note over the *Dictation* tab when the selected model is not installed |
-| `src/ui/application_window/settings_tab.rs` | The *Settings* tab |
+| `src/ui/application_window/settings_tab.rs` | The *Settings* tab in four sections: *Input*, *Floating bubble*, *Feedback* and *App* |
 | `src/ui/application_window/update_panel.rs` | The update panel over the card and the version pill in the footer |
-| `src/ui/application_window/widgets.rs` | Controls shared by the tabs: toggles, buttons, segmented controls, scrollbar |
+| `src/ui/application_window/widgets.rs` | Controls shared by the tabs: toggles, buttons, segmented controls, scrollbar, section headings, and the row and section heights of the scrolling tabs |
 | `src/ui/tray.rs` | Tray icon and tray menu |
 | `src/ui/menu.rs` | Popup menus in the colors of the theme. They stay native Win32 menus, but every entry is owner-drawn. |
 | `src/ui/window.rs` | Window class, message loop, message dispatch |
@@ -67,7 +69,7 @@ cargo run --release --features assets -- --render-icon assets/nemotron-bubble.ic
 
 ### Tests
 
-The unit tests live next to the code they test, in a `#[cfg(test)] mod tests` block at the end of each file. They cover the pure logic: settings and history files, language and choice values, model manifest checks and backups, hashing, downloading with resume and verification (against a local HTTP server), the app update manifest, unpacking and installing an update (including hostile archives and locked files), resampling, downmixing, the level meter and the Win32 string helpers. The UI, the hotkey, the capture device and typing into other windows are not covered.
+The unit tests live next to the code they test, in a `#[cfg(test)] mod tests` block at the end of each file. They cover the pure logic: settings and history files, language and choice values, model manifest checks and backups, hashing, downloading with resume and verification (against a local HTTP server), the app update manifest, unpacking and installing an update (including hostile archives and locked files), resampling, downmixing, the level meter, writing the log while another program locks it and the Win32 string helpers. The UI, the hotkey, the capture device and typing into other windows are not covered.
 
 ```powershell
 cargo test
@@ -118,7 +120,18 @@ When the selected standard model is not installed, the app shows no error. At st
 | Refine on stop | - | With `refine_on_stop` the whole recording is transcribed again in one pass (`transcribe_samples`) and replaces the streamed text. On failure or an empty result the streamed text is kept. |
 | Languages | `set_target_lang` with Nemotron's codes, e.g. `ja-JP` | `set_target_lang` with Unified's codes. `LANGUAGES` in `src/settings.rs` marks which family offers each language, and `model_language` maps a saved language the model does not offer to `auto`. |
 
-While refining, live typing is impossible, so `effective_output` (`src/settings.rs`) turns the output *Live* into *Paste*. The engine decides this when a dictation starts, so a settings change during a dictation cannot mix both. During refining `UiState::refining` is set: the bubble shows an accent border and dot, the ticker shows a pulsing *Refining the text...* (`REFINING_TEXT` in `src/ui/bubble.rs`) instead of the words and holds the words for afterwards, and the status line says the same.
+While refining, live typing is impossible, so `effective_output` (`src/settings.rs`) turns the output *Live* into *Paste*. The engine decides this when a dictation starts, so a settings change during a dictation cannot mix both. During refining `UiState::refining` is set: the bubble shows an accent border and dot, the ticker shows a pulsing *Refining the text...* (`REFINING_TEXT` in `src/ui/bubble.rs`) instead of the words and holds the words for afterwards, the narrower waveform display shows a pulsing *Refining* (`REFINING_TEXT_SHORT`) over its dimmed bars, and the status line says the same.
+
+### Pasting without losing the clipboard
+
+`paste_text_to_target` (`src/output.rs`) leaves the clipboard as it found it:
+
+1. `save_clipboard` copies every format that is a block of global memory. Apps that render on request (e.g. Excel) have to produce all of them at that point. Formats with GDI handles (bitmap, metafiles, palette), owner-display formats and private formats are left out. A saved `CF_DIB` brings the bitmap back, because Windows synthesizes `CF_BITMAP` from it.
+2. `offer_paste_text` puts the text on the clipboard with **delayed rendering**: a null handle for `CF_UNICODETEXT`, which makes Windows send `WM_RENDERFORMAT` to the bubble window when an app reads it. If the app that opened the clipboard belongs to the target window's process (or opened it without a window), the engine thread is told that the target has read the text. A clipboard manager that reads first gets the text, but does not count as the target.
+3. Ctrl+V is sent. The engine thread waits for the read for up to two seconds, then another 100 ms for apps that read in several steps. Restoring earlier would make the target paste the saved content.
+4. `restore_clipboard` writes the saved formats back, unless another app has taken over the clipboard in the meantime.
+
+The text and the restored content carry `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0 and `Clipboard Viewer Ignore`, so neither becomes a new entry in the Windows clipboard history or a clipboard manager. UWP apps paste from another process than their frame window, so for them the wait runs into the two seconds. *Clipboard* and *Also copy to clipboard* still copy with `set_clipboard_text` and show up in the history like any copy.
 
 ### Model measurements
 
@@ -137,7 +150,7 @@ The measurements were taken with a small separate program that feeds WAV files t
 | Unified English | 224 ms | 40 % | 1.7 s |
 | Unified Multilingual | 236 ms | 42 % | 1.7 s |
 
-**Refine on stop** takes about 70 to 80 ms per second of speech: under a second for a 10 s dictation and about 5 s for a minute. While it runs, the bubble has an accent-colored border, the word ticker shows *Refining the text...* and so does the status line.
+**Refine on stop** takes about 70 to 80 ms per second of speech: under a second for a 10 s dictation and about 5 s for a minute. While it runs, the bubble has an accent-colored border, the word ticker shows *Refining the text...*, the waveform display *Refining*, and the status line says the same.
 
 **Accuracy on real speech** (German, one speaker, recorded with the app). Real errors are wrong or missing words. Differences in spelling only or a corrected grammar slip, are not counted.
 
@@ -238,6 +251,14 @@ A few developer settings help with testing and are meant for developers only. Th
 | --- | --- | --- |
 | `record_audio` | Saves the audio of every dictation, as the speech model received it (16 kHz, mono, 16-bit), to `recordings\<date>_<time>.wav` next to the exe, with the transcript as `.txt` beside it. Correcting the `.txt` turns the pair into a reference for comparing speech models. The files stay on the PC. Nothing deletes them, so remove them yourself when they are no longer needed. Read at the start of each dictation. | `false` |
 
+### Profiles
+
+The dictation settings live in the list `profiles`, and `active_profile` is the index of the selected one. A profile has the keys `model`, `language`, `refine_on_stop`, `output`, `also_copy_to_clipboard`, `enter_stops_recording`, `silence_auto_stop_secs` and `shortcut` (`{ "mods": 3, "vk": 68 }` with the `MOD_*` flags and the virtual key of `RegisterHotKey`, or `null`).
+
+In memory, `AppSettings` keeps the values of the selected profile in its flat fields of the same names, so the code that reads or changes a setting works on the selected profile without knowing about profiles. `save_settings` writes them back into the profile, and they are not written at the top level. A settings.json from 1.2.0 or earlier has them at the top level and no `profiles`. It becomes one profile with these values, and its `hotkey_mods` and `hotkey_vk` become that profile's shortcut.
+
+Each profile with a shortcut registers its own hotkey (id `PROFILE_HOTKEY_BASE` plus the index). A shortcut pressed during the dictation of another profile sends *Stop*, then the model change (*Unload*, *Preload*) or the language, then *Start* to the engine thread, which handles them in order. A dictation keeps the settings it started with, so its text is delivered as its own profile says. *Start* goes to the engine before the microphone audio is let through, and the engine queue holds about 40 s of audio, so what is said while the new model loads waits in the queue and is transcribed once the model is ready.
+
 ### Start with Windows
 
 The *Start with Windows* setting is the only thing the app writes outside its folder. It is the registry entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NemotronBubble`, which is off by default. The app removes it again when you turn that setting off, but only if it points to this copy of the exe, so trying out a second copy never unregisters the first one.
@@ -245,3 +266,5 @@ The *Start with Windows* setting is the only thing the app writes outside its fo
 ### Diagnostics
 
 The log lines in `log\nemotron-bubble.log` also go to `OutputDebugString`, so [DebugView](https://learn.microsoft.com/sysinternals/downloads/debugview) shows them live (filter on `NemotronBubble`).
+
+Another program may hold the log file open without sharing it. Opening the file is then retried for up to 200 ms. A line that still cannot be written goes to DebugView only, and the next line that reaches the file is preceded by an `ERROR` line that says how many lines were lost and why.

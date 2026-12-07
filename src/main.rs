@@ -6,6 +6,7 @@
 #[cfg(feature = "assets")]
 mod assets;
 mod audio;
+mod clipboard;
 mod diagnostics;
 mod download;
 mod engine;
@@ -13,6 +14,7 @@ mod history;
 mod hotkey;
 mod model;
 mod output;
+mod profile;
 mod settings;
 mod sound;
 mod ui;
@@ -22,6 +24,7 @@ mod util;
 #[cfg(feature = "assets")]
 use assets::*;
 use audio::*;
+use clipboard::*;
 use diagnostics::*;
 use download::*;
 use engine::*;
@@ -29,6 +32,7 @@ use history::*;
 use hotkey::*;
 use model::*;
 use output::*;
+use profile::*;
 use settings::*;
 use sound::*;
 use ui::*;
@@ -55,7 +59,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    GetLastError, GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, SetLastError,
+    WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen, CreateBitmap,
@@ -77,10 +82,11 @@ use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+    GetOpenClipboardWindow, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::UI::Controls::{
@@ -89,11 +95,11 @@ use windows_sys::Win32::UI::Controls::{
     TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyNameTextW, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    GetAsyncKeyState, GetKeyNameTextW, GetKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
     MOD_SHIFT, MOD_WIN, MapVirtualKeyW, RegisterHotKey, ReleaseCapture, SendInput, SetCapture,
-    SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN,
-    VK_SHIFT, VK_SPACE,
+    SetFocus, TME_LEAVE, TRACKMOUSEEVENT, ToUnicodeEx, TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL,
+    VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -103,7 +109,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreatePopupMenu, CreateWindowExW,
     CreateIconIndirect, DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW,
     GetCursorPos, GetForegroundWindow, GetMessageW,
-    GetSystemMetrics, GetWindowRect, HICON, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDI_APPLICATION,
+    GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, HICON, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDI_APPLICATION,
     IsWindow, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, LWA_ALPHA, MB_ICONERROR,
     MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MESSAGEBOX_STYLE, MF_CHECKED, MF_GRAYED,
     HMENU, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
@@ -113,7 +119,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenu, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_APP, WM_COMMAND, WM_CREATE,
     WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_MEASUREITEM,
     WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN,
-    WM_CAPTURECHANGED, WM_TIMER, WM_USER, WNDCLASSW,
+    WM_CAPTURECHANGED, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WM_TIMER, WM_USER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use winreg::RegKey;
@@ -136,12 +142,15 @@ pub(crate) struct UiState {
     /// Why no microphone could be opened, None while one is available. The bubble
     /// and the tray icon show it and give the reason in their tooltips.
     pub(crate) mic_error: Option<String>,
-    /// The annotation over the Model tab when the selected model is not installed.
+    /// The annotation over the Dictation tab when the selected model is not installed.
     pub(crate) model_notice: Option<ModelNotice>,
     pub(crate) waveform: Vec<f32>,
     pub(crate) current_level: f32,
     pub(crate) last_voice: Instant,
     /// The recognized words the ticker display of the bubble shows.
+    /// When the active profile last changed. The bubble shows its name for
+    /// `PROFILE_NOTICE_DURATION` afterwards.
+    pub(crate) profile_notice: Option<Instant>,
     pub(crate) ticker: Ticker,
 }
 
@@ -161,13 +170,15 @@ pub(crate) struct AppState {
     /// The callout of the model notice as last painted, so clicks on it do not reach the controls below.
     pub(crate) model_notice_callout: Mutex<Option<RectI>>,
     pub(crate) capturing_hotkey: AtomicBool,
+    /// The profile whose shortcut is captured while `capturing_hotkey` is set.
+    pub(crate) capture_profile: AtomicUsize,
     /// Active tab of the application window (TAB_HISTORY / TAB_MODEL / TAB_SETTINGS).
     pub(crate) settings_tab: AtomicUsize,
     /// Scroll offset (px) of the Settings tab.
     pub(crate) settings_scroll: AtomicI32,
     /// Scroll offset (px) of the Dictation tab.
     pub(crate) dictation_scroll: AtomicI32,
-    /// Model tab downloads: one state per DOWNLOADABLE_MODELS entry, and the
+    /// Dictation tab downloads: one state per DOWNLOADABLE_MODELS entry, and the
     /// cancel request for the running download (only one runs at a time).
     pub(crate) downloads: Mutex<Vec<ModelDownloadState>>,
     pub(crate) download_cancel: AtomicBool,
@@ -256,7 +267,11 @@ pub(crate) fn run_app() -> Result<()> {
     let history = load_history(settings.history_limit);
     let initial_status = ready_status(&settings);
 
-    let (engine_tx, engine_rx) = bounded::<EngineCommand>(256);
+    // Room for about 40 s of microphone audio (blocks of about 10 ms), which waits
+    // here while a dictation loads its model.
+    // Room for about 40 s of microphone audio (blocks of about 10 ms), which waits
+    // here while a dictation loads its model.
+    let (engine_tx, engine_rx) = bounded::<EngineCommand>(4096);
     let app = Arc::new(AppState {
         engine_tx,
         recording: Arc::new(AtomicBool::new(false)),
@@ -269,6 +284,7 @@ pub(crate) fn run_app() -> Result<()> {
         copied_flash: Mutex::new(None),
         model_notice_callout: Mutex::new(None),
         capturing_hotkey: AtomicBool::new(false),
+        capture_profile: AtomicUsize::new(0),
         settings_tab: AtomicUsize::new(TAB_HISTORY),
         settings_scroll: AtomicI32::new(0),
         dictation_scroll: AtomicI32::new(0),
@@ -292,6 +308,7 @@ pub(crate) fn run_app() -> Result<()> {
             current_level: 0.0,
             last_voice: Instant::now(),
             ticker: Ticker::default(),
+            profile_notice: None,
         }),
     });
 

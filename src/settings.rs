@@ -5,16 +5,25 @@ use crate::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct AppSettings {
+    /// The profiles, see src/profile.rs. Never empty after `load_settings`.
+    pub(crate) profiles: Vec<Profile>,
+    /// Index of the profile in use. The fields marked `skip_serializing` below are
+    /// its working values: read from settings.json of 1.2.0 and earlier to create
+    /// the first profile, and written into the active profile on save.
+    pub(crate) active_profile: usize,
     pub(crate) start_with_windows: bool,
     pub(crate) preload_model: bool,
     /// Where the text goes: typed live, pasted on stop or copied on stop. Replaces the
     /// switches "live_type_into_cursor", "copy_final_to_clipboard" and
     /// "paste_final_on_stop" of 1.1.0, see `migrate_output`.
+    #[serde(skip_serializing)]
     pub(crate) output: OutputMode,
     /// With `output` Live: also copy the whole text to the clipboard on stop.
+    #[serde(skip_serializing)]
     pub(crate) also_copy_to_clipboard: bool,
     /// Unified models: transcribe the whole dictation again on stop and use that
     /// text. Rules out live typing, see `effective_output`.
+    #[serde(skip_serializing)]
     pub(crate) refine_on_stop: bool,
     pub(crate) sounds_enabled: bool,
     pub(crate) waveform_enabled: bool,
@@ -23,23 +32,25 @@ pub(crate) struct AppSettings {
     pub(crate) bubble_click_opens_window: bool,
     pub(crate) show_floating_bubble: bool,
     pub(crate) tray_waveform_enabled: bool,
+    #[serde(skip_serializing)]
     pub(crate) enter_stops_recording: bool,
     /// Seconds without speech after which a dictation stops on its own. 0 is Off.
     /// Replaces the switch "silence_auto_stop" of 1.0.0, see `load_settings`.
+    #[serde(skip_serializing)]
     pub(crate) silence_auto_stop_secs: u64,
-    pub(crate) hotkey_mods: u32,
-    pub(crate) hotkey_vk: u32,
     pub(crate) paste_delay_ms: u64,
     pub(crate) history_limit: usize,
     /// Which speech model to load (chosen in the application window). When missing
     /// from settings.json (first start), it is detected; see `detect_model_choice`.
+    #[serde(skip_serializing)]
     pub(crate) model: ModelChoice,
     /// Model folder used by the Predefined choice (after NEMOTRON_MODEL_DIR).
     pub(crate) model_dir: String,
     /// Spoken language for the multilingual models: a code from LANGUAGES, or
-    /// "auto" to let the model detect it. Kept for the app, not per model: a model
+    /// "auto" to let the model detect it. Kept per profile, not per model: a model
     /// that does not know it uses "auto" (see `model_language`). Ignored by the
     /// English models.
+    #[serde(skip_serializing)]
     pub(crate) language: String,
     /// Where the model runs: GPU (DirectML), CPU, or Auto (GPU, else CPU).
     pub(crate) compute: ComputeChoice,
@@ -604,6 +615,8 @@ impl From<ModelChoice> for String {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            profiles: Vec::new(),
+            active_profile: 0,
             // Off by default: the app is portable and may be tried out and deleted
             // or moved again, so it must not register itself without being asked.
             start_with_windows: false,
@@ -622,8 +635,6 @@ impl Default for AppSettings {
             tray_waveform_enabled: true,
             enter_stops_recording: false,
             silence_auto_stop_secs: 15,
-            hotkey_mods: MOD_CONTROL,
-            hotkey_vk: VK_SPACE as u32,
             paste_delay_ms: 60,
             history_limit: 20,
             model: ModelChoice::English,
@@ -837,20 +848,23 @@ pub(crate) fn load_settings() -> AppSettings {
         // First start: no settings yet, so pick the model from what is installed.
         let mut settings = AppSettings::default();
         settings.model = detect_model_choice(&settings.model_dir);
+        settings.ensure_profiles(&serde_json::Value::Null);
         return settings;
     };
     match serde_json::from_str::<AppSettings>(&json) {
         Ok(mut settings) => {
             // The file parsed as settings, so it is valid JSON.
             let saved = serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default();
-            // No (valid) model choice saved yet, e.g. settings from before the
-            // model picker or the old "auto" value: detect it like a first start.
+            // Settings from before profiles: no (valid) model choice saved yet, e.g.
+            // from before the model picker or the old "auto" value. Detect it like
+            // a first start. With profiles, each profile has its model.
             let saved_model = saved.get("model").and_then(serde_json::Value::as_str);
-            if saved_model.and_then(ModelChoice::parse).is_none() {
+            if settings.profiles.is_empty() && saved_model.and_then(ModelChoice::parse).is_none() {
                 settings.model = detect_model_choice(&settings.model_dir);
             }
             migrate_silence_auto_stop(&saved, &mut settings);
             migrate_output(&saved, &mut settings);
+            settings.ensure_profiles(&saved);
             settings
         }
         Err(err) => {
@@ -864,17 +878,21 @@ pub(crate) fn load_settings() -> AppSettings {
             ));
             let mut settings = AppSettings::default();
             settings.model = detect_model_choice(&settings.model_dir);
+            settings.ensure_profiles(&serde_json::Value::Null);
             settings
         }
     }
 }
 
+/// Write `settings` to settings.json, with the working values in the active profile.
 pub(crate) fn save_settings(settings: &AppSettings) {
     let path = settings_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(json) = serde_json::to_string_pretty(settings) {
+    let mut settings = settings.clone();
+    settings.store_active_profile();
+    if let Ok(json) = serde_json::to_string_pretty(&settings) {
         let _ = fs::write(path, json);
     }
 }
@@ -1096,9 +1114,10 @@ mod tests {
         settings.compute = ComputeChoice::Auto;
         settings.bubble_position = BubblePosition::TopLeft;
         settings.microphone = "Microphone (USB Audio)".to_string();
+        settings.ensure_profiles(&serde_json::Value::Null);
 
         let json = to_json(&settings);
-        assert_eq!(json["model"], "predefined");
+        assert_eq!(json["profiles"][0]["model"], "predefined");
         assert_eq!(json["compute"], "auto");
         assert_eq!(json["bubble_position"], "top-left");
 

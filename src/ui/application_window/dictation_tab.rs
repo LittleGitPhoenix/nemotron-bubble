@@ -1,25 +1,30 @@
-//! The Dictation tab: Processing, the speech model list with downloads, the
+//! The Dictation tab: the profiles, the speech model list with downloads, the
 //! options of the selected model, where the text goes and how a dictation ends.
-//! The tab is taller than the card, so it scrolls. Options the selected model does
-//! not have are left out, so the rows below them move up.
+//! Everything below the profiles belongs to the active profile. The tab is taller
+//! than the card, so it scrolls. Options the selected model does not have are left
+//! out, so the rows below them move up.
 
 use crate::*;
 
 // Layout in content coordinates, which equal window coordinates at scroll offset 0.
-pub(crate) const COMPUTE_SECTION_TOP: i32 = 132;
+// Profiles: one row per profile below the heading, the + to add one in the heading line.
+const PROFILES_SECTION_TOP: i32 = FIRST_SECTION_TOP;
+const PROFILE_ROWS_TOP: i32 = PROFILES_SECTION_TOP + SECTION_HEADING_H;
+pub(crate) const PROFILE_ROW_H: i32 = 54;
+// The + that adds a profile: length and thickness of its bars in pixels.
+const PLUS_SIZE: f32 = 15.0;
+const PLUS_THICKNESS: f32 = 3.0;
+// The shortcut chip of a profile row: its label plus padding, at least this wide.
+const SHORTCUT_CHIP_MIN_WIDTH: i32 = 72;
+/// The speech model section as the model notice sees it: the notice is drawn in
+/// window coordinates and scrolls the tab so that the section is here. The model
+/// rectangles below (`model_rect`, `download_button_rect`, ...) are in these
+/// coordinates, the tab adds `DictationLayout::models_shift`.
 pub(crate) const MODEL_SECTION_TOP: i32 = 230;
 /// The model list: one row per ModelChoice::ALL entry below the section heading.
 pub(crate) const MODEL_ROWS_TOP: i32 = MODEL_SECTION_TOP + 48;
 pub(crate) const MODEL_ROW_H: i32 = 78;
 const MODEL_ROWS_BOTTOM: i32 = MODEL_ROWS_TOP + ModelChoice::ALL.len() as i32 * MODEL_ROW_H;
-/// Height of a switch or drop-down row, like on the Settings tab.
-const OPTION_ROW_H: i32 = 49;
-/// A section heading (title and detail line) before its rows.
-const SECTION_HEADING_H: i32 = 46;
-/// A segmented control below a section heading (see `section_track_rect`).
-const SECTION_TRACK_H: i32 = 86;
-/// Space between sections. The divider sits in its middle.
-const SECTION_GAP: i32 = 14;
 const LANGUAGE_BUTTON_WIDTH: i32 = 140;
 // The auto-stop button fits its widest value ("5 min") plus padding.
 const AUTO_STOP_BUTTON_WIDTH: i32 = 88;
@@ -27,13 +32,17 @@ const AUTO_STOP_BUTTON_WIDTH: i32 = 88;
 const DICTATION_VIEW_TOP: i32 = WINDOW_CARD_TOP;
 const DICTATION_VIEW_BOTTOM: i32 = WINDOW_HEIGHT - WINDOW_FOOTER_H;
 
-/// Where the rows below the model list are for `settings`. Rows the selected model
+/// Where the rows below the profiles are for `settings`. Rows the selected model
 /// does not have are None.
 pub(crate) struct DictationLayout {
+    pub(crate) profile_count: usize,
+    /// How far the speech model section is below `MODEL_SECTION_TOP`.
+    pub(crate) models_shift: i32,
     pub(crate) options_top: i32,
+    /// Whether the Options section is there. Otherwise Output takes its place.
+    pub(crate) options_shown: bool,
     pub(crate) language_row: Option<i32>,
     pub(crate) refine_row: Option<i32>,
-    pub(crate) preload_row: i32,
     pub(crate) output_top: i32,
     pub(crate) also_copy_row: Option<i32>,
     pub(crate) recording_top: i32,
@@ -44,7 +53,10 @@ pub(crate) struct DictationLayout {
 
 pub(crate) fn dictation_layout(settings: &AppSettings) -> DictationLayout {
     let traits = selected_model_traits(settings);
-    let options_top = MODEL_ROWS_BOTTOM + SECTION_GAP;
+    let profile_count = settings.profiles.len().max(1);
+    let models_top = PROFILE_ROWS_TOP + profile_count as i32 * PROFILE_ROW_H + SECTION_GAP;
+    let models_shift = models_top - MODEL_SECTION_TOP;
+    let options_top = MODEL_ROWS_BOTTOM + models_shift + SECTION_GAP;
     let mut y = options_top + SECTION_HEADING_H;
     let mut row = |shown: bool| {
         shown.then(|| {
@@ -55,9 +67,10 @@ pub(crate) fn dictation_layout(settings: &AppSettings) -> DictationLayout {
     };
     let language_row = row(language_selectable(settings));
     let refine_row = row(traits.is_some_and(ModelTraits::can_refine));
-    let preload_row = row(true).unwrap_or_default();
+    // A model without options (Nemotron English) has no Options section.
+    let options_shown = language_row.is_some() || refine_row.is_some();
 
-    let output_top = y + SECTION_GAP;
+    let output_top = if options_shown { y + SECTION_GAP } else { options_top };
     y = output_top + SECTION_TRACK_H;
     let live = effective_output(settings, refines_on_stop(settings)) == OutputMode::Live;
     let also_copy_row = live.then(|| {
@@ -70,10 +83,12 @@ pub(crate) fn dictation_layout(settings: &AppSettings) -> DictationLayout {
     let enter_stops_row = recording_top + SECTION_HEADING_H;
     let auto_stop_row = enter_stops_row + OPTION_ROW_H;
     DictationLayout {
+        profile_count,
+        models_shift,
         options_top,
+        options_shown,
         language_row,
         refine_row,
-        preload_row,
         output_top,
         also_copy_row,
         recording_top,
@@ -88,13 +103,14 @@ fn dictation_max_scroll(settings: &AppSettings) -> i32 {
     (dictation_layout(settings).content_bottom - DICTATION_VIEW_BOTTOM).max(0)
 }
 
-/// The current scroll offset of the Dictation tab. A shown model notice keeps it at
-/// the top, because the notice points at the model list.
+/// The current scroll offset of the Dictation tab. A shown model notice keeps the
+/// speech model section at `MODEL_SECTION_TOP`, because the notice points at it.
 pub(crate) fn dictation_tab_scroll(app: &Arc<AppState>) -> i32 {
+    let settings = settings_snapshot(app);
     if lock_ui(app).model_notice.is_some() {
-        return 0;
+        return dictation_layout(&settings).models_shift;
     }
-    let max = dictation_max_scroll(&settings_snapshot(app));
+    let max = dictation_max_scroll(&settings);
     app.dictation_scroll.load(Ordering::SeqCst).clamp(0, max)
 }
 
@@ -139,7 +155,7 @@ pub(crate) fn option_row_rect(top: i32) -> RectI {
 }
 
 /// A drop-down button of `width` at the right of the row at `row_top`.
-fn row_button_rect(row_top: i32, width: i32) -> RectI {
+pub(crate) fn row_button_rect(row_top: i32, width: i32) -> RectI {
     RectI {
         left: WINDOW_INNER_RIGHT - width,
         top: row_top + 6,
@@ -157,6 +173,96 @@ fn auto_stop_rect(layout: &DictationLayout) -> RectI {
     row_button_rect(layout.auto_stop_row, AUTO_STOP_BUTTON_WIDTH)
 }
 
+fn profile_row_top(index: usize) -> i32 {
+    PROFILE_ROWS_TOP + index as i32 * PROFILE_ROW_H
+}
+
+/// The clickable row of the profile at `index`. The active one is highlighted.
+pub(crate) fn profile_rect(index: usize) -> RectI {
+    let top = profile_row_top(index);
+    RectI {
+        left: WINDOW_INNER_LEFT - 8,
+        top: top + 2,
+        right: WINDOW_INNER_RIGHT + 1,
+        bottom: top + PROFILE_ROW_H - 2,
+    }
+}
+
+/// The ✕ that removes the profile at `index`, on the name line. Only shown while
+/// there is more than one profile.
+pub(crate) fn profile_delete_rect(index: usize) -> RectI {
+    let top = profile_row_top(index);
+    RectI {
+        left: WINDOW_INNER_RIGHT - 29,
+        top: top + 5,
+        right: WINDOW_INNER_RIGHT - 5,
+        bottom: top + 27,
+    }
+}
+
+/// What the shortcut chip of a profile says: its shortcut, "Shortcut" without one,
+/// or "Press keys..." while it is captured.
+pub(crate) fn shortcut_chip_label(shortcut: Option<Shortcut>, capturing: bool) -> String {
+    match (capturing, shortcut) {
+        (true, _) => "Press keys...".to_string(),
+        (false, Some(shortcut)) => shortcut.short_label(),
+        (false, None) => "Shortcut".to_string(),
+    }
+}
+
+/// The shortcut chip of the profile at `index` with `label`, on the summary line.
+pub(crate) fn profile_shortcut_rect(index: usize, label: &str) -> RectI {
+    let top = profile_row_top(index);
+    let width = (unsafe { text_width_in(small_font(), label) } + 22).max(SHORTCUT_CHIP_MIN_WIDTH);
+    RectI {
+        left: WINDOW_INNER_RIGHT - 5 - width,
+        top: top + 28,
+        right: WINDOW_INNER_RIGHT - 5,
+        bottom: top + 49,
+    }
+}
+
+/// The + at the right of the Profiles heading, in the column of the ✕ of the rows.
+pub(crate) fn new_profile_rect() -> RectI {
+    RectI {
+        left: WINDOW_INNER_RIGHT - 29,
+        top: PROFILES_SECTION_TOP - 1,
+        right: WINDOW_INNER_RIGHT - 5,
+        bottom: PROFILES_SECTION_TOP + 21,
+    }
+}
+
+/// The tag in front of a profile's name, `width` wide (see `tag_width`).
+fn profile_tag_rect(index: usize, width: i32) -> RectI {
+    let top = profile_row_top(index) + 9;
+    RectI {
+        left: WINDOW_INNER_LEFT + 22,
+        top,
+        right: WINDOW_INNER_LEFT + 22 + width,
+        bottom: top + 15,
+    }
+}
+
+/// Width of a tag chip with `tag` in it.
+pub(crate) fn tag_width(tag: &str) -> i32 {
+    unsafe { text_width_in(badge_font(), tag) + 10 }
+}
+
+/// A tag chip at `rect`: a small rounded rectangle in the tag color.
+pub(crate) fn draw_tag_shape(buf: &mut [u32], cw: i32, ch: i32, rect: RectI) {
+    let fill = theme().tag_fill;
+    let (x, y) = (rect.left as f32, rect.top as f32);
+    let (w, h) = ((rect.right - rect.left) as f32, (rect.bottom - rect.top) as f32);
+    fill_round_rect(buf, cw, ch, x, y, w, h, 4.0, fill, fill, 1.0);
+}
+
+/// The label of a tag chip at `rect`.
+pub(crate) unsafe fn draw_tag_text(dc: HDC, tag: &str, rect: RectI) {
+    SelectObject(dc, badge_font() as _);
+    SetTextColor(dc, colorref(theme().tag_text));
+    text_center(dc, tag, rect);
+}
+
 /// Popup menu under the Language button of the Dictation tab.
 pub(crate) unsafe fn show_language_menu(app: &Arc<AppState>) {
     let settings = settings_snapshot(app);
@@ -167,10 +273,10 @@ pub(crate) unsafe fn show_language_menu(app: &Arc<AppState>) {
     show_menu_below(app, menu, dictation_on_screen(app, button));
 }
 
-/// The Language menu (popup in the application window and tray submenu) with the
-/// languages of the selected model, the current one checked. A saved language the
-/// model does not offer leaves Auto-detect checked, the one the model uses.
-/// Everything is greyed out while dictating or with an English model selected.
+/// The Language menu of the Dictation tab with the languages of the selected model,
+/// the current one checked. A saved language the model does not offer leaves
+/// Auto-detect checked, the one the model uses. Everything is greyed out while
+/// dictating or with an English model selected.
 pub(crate) unsafe fn build_language_menu(settings: &AppSettings, recording: bool) -> HMENU {
     let menu = CreatePopupMenu();
     if menu == null_mut() {
@@ -212,22 +318,12 @@ pub(crate) unsafe fn show_auto_stop_menu(app: &Arc<AppState>) {
         }
         append_menu_item(menu, flags, IDM_AUTO_STOP_BASE + index, &silence_auto_stop_label(*seconds));
         if index == 0 {
-            append_menu_separator(menu); // between Off and the durations
+            // Between Off and the durations.
+            append_menu_separator(menu);
         }
     }
     let button = auto_stop_rect(&dictation_layout(&settings));
     show_menu_below(app, menu, dictation_on_screen(app, button));
-}
-
-/// Background track of the Processing (CPU / GPU / Auto) segmented control.
-pub(crate) fn compute_track_rect() -> RectI {
-    section_track_rect(COMPUTE_SECTION_TOP)
-}
-
-/// One segment of the Processing control.
-pub(crate) fn compute_rect(choice: ComputeChoice) -> RectI {
-    let index = ComputeChoice::ALL.iter().position(|c| *c == choice).unwrap_or(0);
-    segment_rect(compute_track_rect(), index, ComputeChoice::ALL.len())
 }
 
 /// One segment of the Output control.
@@ -236,14 +332,15 @@ fn output_rect(layout: &DictationLayout, output: OutputMode) -> RectI {
     segment_rect(section_track_rect(layout.output_top), index, OutputMode::ALL.len())
 }
 
-/// Top of the model list row of `choice`.
+/// Top of the model list row of `choice`, see `MODEL_SECTION_TOP`.
 fn model_row_top(choice: ModelChoice) -> i32 {
     let index = ModelChoice::ALL.iter().position(|c| *c == choice).unwrap_or(0);
     MODEL_ROWS_TOP + index as i32 * MODEL_ROW_H
 }
 
-/// The clickable row of `choice` in the model list. The selected one is highlighted.
-/// It ends before the scrollbar, which sits 12 px right of the content.
+/// The clickable row of `choice` in the model list, see `MODEL_SECTION_TOP`. The
+/// selected one is highlighted. It ends before the scrollbar, which sits 12 px right
+/// of the content.
 pub(crate) fn model_rect(choice: ModelChoice) -> RectI {
     let top = model_row_top(choice);
     RectI {
@@ -432,18 +529,17 @@ pub(crate) fn handle_dictation_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
     let settings = settings_snapshot(app);
     let layout = dictation_layout(&settings);
 
-    for choice in ComputeChoice::ALL {
-        if compute_rect(choice).contains(x, y) {
-            select_compute(app, choice);
-            return;
-        }
+    if handle_profiles_click(app, &layout, x, y) {
+        return;
     }
+    // The model rectangles are in the coordinates of the model notice.
+    let model_y = y - layout.models_shift;
     // The download buttons lie inside the model rows, so they come first.
-    if handle_downloads_click(app, x, y) {
+    if handle_downloads_click(app, x, model_y) {
         return;
     }
     for choice in ModelChoice::ALL {
-        if model_rect(choice).contains(x, y) {
+        if model_rect(choice).contains(x, model_y) {
             select_model(app, choice);
             return;
         }
@@ -454,7 +550,6 @@ pub(crate) fn handle_dictation_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
     }
     let toggles = [
         (layout.refine_row, SETTINGS_TOGGLE_REFINE),
-        (Some(layout.preload_row), SETTINGS_TOGGLE_PRELOAD),
         (layout.also_copy_row, SETTINGS_TOGGLE_ALSO_COPY),
         (Some(layout.enter_stops_row), SETTINGS_TOGGLE_ENTER_STOPS),
     ];
@@ -481,7 +576,58 @@ pub(crate) fn handle_dictation_tab_click(app: &Arc<AppState>, x: i32, y: i32) {
     }
 }
 
-/// Clicks on the Check button and the download buttons. Returns true when one was handled.
+/// Clicks on the profile rows: the ✕ removes a profile, the rest of a row selects the
+/// profile. The shortcut chips are handled first, see `handle_profile_shortcut_click`.
+/// Returns true when one was handled.
+/// Click on the shortcut chip of a profile: capture a new shortcut for it, or cancel a
+/// running capture with a second click. It comes before every other click, which
+/// cancels a running capture. Returns false when the click was elsewhere.
+pub(crate) fn handle_profile_shortcut_click(app: &Arc<AppState>, x: i32, y: i32) -> bool {
+    if lock_ui(app).model_notice.is_some() {
+        return false;
+    }
+    let Some(y) = dictation_content_y(app, y) else {
+        return false;
+    };
+    let capturing = app.capturing_hotkey.load(Ordering::SeqCst);
+    let captured = app.capture_profile.load(Ordering::SeqCst);
+    let profiles = settings_snapshot(app).profiles;
+    let Some(index) = (0..profiles.len()).find(|index| {
+        let label = shortcut_chip_label(profiles[*index].shortcut, capturing && captured == *index);
+        profile_shortcut_rect(*index, &label).contains(x, y)
+    }) else {
+        return false;
+    };
+    let same = captured == index;
+    if capturing {
+        cancel_hotkey_capture(app);
+    }
+    if !(capturing && same) {
+        start_hotkey_capture(app, index);
+    }
+    true
+}
+
+fn handle_profiles_click(app: &Arc<AppState>, layout: &DictationLayout, x: i32, y: i32) -> bool {
+    if new_profile_rect().contains(x, y) {
+        add_profile(app);
+        return true;
+    }
+    for index in 0..layout.profile_count {
+        if layout.profile_count > 1 && profile_delete_rect(index).contains(x, y) {
+            delete_profile(app, index);
+            return true;
+        }
+        if profile_rect(index).contains(x, y) {
+            select_profile(app, index);
+            return true;
+        }
+    }
+    false
+}
+
+/// Clicks on the Check button and the download buttons, at `y` in the coordinates
+/// of the model notice. Returns true when one was handled.
 fn handle_downloads_click(app: &Arc<AppState>, x: i32, y: i32) -> bool {
     let downloads = downloads_snapshot(app);
     let busy = downloads.iter().any(ModelDownloadState::busy);
@@ -510,8 +656,29 @@ fn handle_downloads_click(app: &Arc<AppState>, x: i32, y: i32) -> bool {
     false
 }
 
-/// Pass 1 of the Dictation tab: controls, model list, switches and buttons (all
-/// clipped to the card), and the scrollbar.
+/// A highlighted row with an accent border, for the active profile and the selected model.
+fn draw_selected_row(buf: &mut [u32], cw: i32, ch: i32, rect: RectI) {
+    let colors = theme();
+    let (x, y) = (rect.left as f32, rect.top as f32);
+    let (w, h) = ((rect.right - rect.left) as f32, (rect.bottom - rect.top) as f32);
+    fill_round_rect(buf, cw, ch, x, y, w, h, 10.0, colors.accent.0, colors.accent.0, 1.0);
+    fill_round_rect(buf, cw, ch, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 9.0, colors.segment_track.0, colors.segment_track.1, 1.0);
+}
+
+/// A radio button centered at `cx`, `cy`: a ring, filled with a dot when `on`.
+fn draw_radio(buf: &mut [u32], cw: i32, ch: i32, cx: f32, cy: f32, on: bool) {
+    let colors = theme();
+    let ring = if on { colors.accent.0 } else { colors.toggle_off.0 };
+    let bounds = (cx - 9.0, cy - 9.0, cx + 9.0, cy + 9.0);
+    fill_sdf(buf, cw, ch, bounds, ring, 1.0, |px, py| ((px - cx).hypot(py - cy) - 6.0).abs() - 1.0);
+    if on {
+        fill_sdf(buf, cw, ch, bounds, ring, 1.0, |px, py| (px - cx).hypot(py - cy) - 3.2);
+    }
+}
+
+/// Pass 1 of the Dictation tab: profile rows, controls, model list, switches and
+/// buttons (all clipped to the card), and the scrollbar. `capturing` is the profile
+/// whose shortcut is being captured.
 pub(crate) fn draw_dictation_shapes(
     buf: &mut [u32],
     cw: i32,
@@ -519,6 +686,7 @@ pub(crate) fn draw_dictation_shapes(
     settings: &AppSettings,
     downloads: &[ModelDownloadState],
     scroll: i32,
+    capturing: Option<usize>,
 ) {
     let view_h = DICTATION_VIEW_BOTTOM - DICTATION_VIEW_TOP;
     let start = (DICTATION_VIEW_TOP * cw) as usize;
@@ -527,44 +695,57 @@ pub(crate) fn draw_dictation_shapes(
         return;
     }
     let layout = dictation_layout(settings);
+    let labels = profile_labels(settings);
     let colors = theme();
     {
         // Drawing into the card's rows only clips everything scrolled out of it.
         let card = &mut buf[start..end];
         let dy = -scroll - DICTATION_VIEW_TOP;
+        // The model rectangles are in the coordinates of the model notice.
+        let model_dy = dy + layout.models_shift;
         let divider = |card: &mut [u32], y: i32| draw_divider(card, cw, view_h, y + dy);
 
-        draw_segment_track(card, cw, view_h, compute_track_rect().shifted(dy));
-        draw_button_bg(card, cw, view_h, compute_rect(settings.compute).shifted(dy), true);
-
-        divider(card, MODEL_SECTION_TOP - 12);
-        draw_button_bg(card, cw, view_h, check_updates_rect().shifted(dy), false);
-        // The selected model: a highlighted row with an accent border.
-        let selected = model_rect(settings.model).shifted(dy);
-        let (x, y) = (selected.left as f32, selected.top as f32);
-        let (w, h) = ((selected.right - selected.left) as f32, (selected.bottom - selected.top) as f32);
-        fill_round_rect(card, cw, view_h, x, y, w, h, 10.0, colors.accent.0, colors.accent.0, 1.0);
-        fill_round_rect(card, cw, view_h, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 9.0, colors.segment_track.0, colors.segment_track.1, 1.0);
-        for choice in ModelChoice::ALL {
-            // Radio button: a ring, filled with a dot when selected.
-            let top = model_row_top(choice) - scroll - DICTATION_VIEW_TOP;
-            let (cx, cy) = ((WINDOW_INNER_LEFT + 7) as f32, (top + 16) as f32);
-            let on = choice == settings.model;
-            let ring = if on { colors.accent.0 } else { colors.toggle_off.0 };
-            let bounds = (cx - 9.0, cy - 9.0, cx + 9.0, cy + 9.0);
-            fill_sdf(card, cw, view_h, bounds, ring, 1.0, |px, py| ((px - cx).hypot(py - cy) - 6.0).abs() - 1.0);
-            if on {
-                fill_sdf(card, cw, view_h, bounds, ring, 1.0, |px, py| (px - cx).hypot(py - cy) - 3.2);
+        // Profiles: the active one highlighted, then radio, tag, ✕ and shortcut chip per row.
+        draw_selected_row(card, cw, view_h, profile_rect(labels.active).shifted(dy));
+        for (index, tag) in labels.tags.iter().enumerate() {
+            let top = profile_row_top(index) + dy;
+            draw_radio(card, cw, view_h, (WINDOW_INNER_LEFT + 7) as f32, (top + 17) as f32, index == labels.active);
+            draw_tag_shape(card, cw, view_h, profile_tag_rect(index, tag_width(tag)).shifted(dy));
+            let label = shortcut_chip_label(labels.shortcuts[index], capturing == Some(index));
+            let chip = profile_shortcut_rect(index, &label).shifted(dy);
+            if capturing == Some(index) {
+                draw_button_bg(card, cw, view_h, chip, true);
+            } else if labels.shortcuts[index].is_some() {
+                draw_button_bg(card, cw, view_h, chip, false);
+            } else {
+                // An empty chip: an outline only.
+                let (x, y, w, h) = (chip.left as f32, chip.top as f32, (chip.right - chip.left) as f32, (chip.bottom - chip.top) as f32);
+                stroke_round_rect_inside(card, cw, view_h, (x, y, w, h), h / 2.0, 1.0, colors.toggle_off.0);
             }
+        }
+        // The + that adds a profile: two rounded bars, bolder than the icon font's glyph.
+        let plus = new_profile_rect().shifted(dy);
+        let (center_x, center_y) = ((plus.left + plus.right) as f32 / 2.0, (plus.top + plus.bottom) as f32 / 2.0);
+        let (arm, bar) = (PLUS_SIZE / 2.0, PLUS_THICKNESS);
+        let color = colors.add_icon;
+        fill_round_rect(card, cw, view_h, center_x - arm, center_y - bar / 2.0, PLUS_SIZE, bar, bar / 2.0, color, color, 1.0);
+        fill_round_rect(card, cw, view_h, center_x - bar / 2.0, center_y - arm, bar, PLUS_SIZE, bar / 2.0, color, color, 1.0);
+
+        divider(card, MODEL_SECTION_TOP + layout.models_shift - SECTION_GAP / 2);
+        draw_button_bg(card, cw, view_h, check_updates_rect().shifted(model_dy), false);
+        draw_selected_row(card, cw, view_h, model_rect(settings.model).shifted(model_dy));
+        for choice in ModelChoice::ALL {
+            let top = model_row_top(choice) + model_dy;
+            draw_radio(card, cw, view_h, (WINDOW_INNER_LEFT + 7) as f32, (top + 16) as f32, choice == settings.model);
         }
         for (index, state) in downloads.iter().enumerate() {
             let view = download_row_view(state);
             if view.button.is_some() {
-                draw_button_bg(card, cw, view_h, download_button_rect(index).shifted(dy), view.primary());
+                draw_button_bg(card, cw, view_h, download_button_rect(index).shifted(model_dy), view.primary());
             }
             if let Some(progress) = view.progress {
                 let (track, (accent_top, accent_bottom)) = (colors.progress_track, colors.accent);
-                let bar = download_progress_rect(index, view.button.is_some()).shifted(dy);
+                let bar = download_progress_rect(index, view.button.is_some()).shifted(model_dy);
                 let width = (bar.right - bar.left) as f32;
                 let (x, y, h) = (bar.left as f32, bar.top as f32, (bar.bottom - bar.top) as f32);
                 fill_round_rect(card, cw, view_h, x, y, width, h, 1.5, track, track, 1.0);
@@ -573,14 +754,15 @@ pub(crate) fn draw_dictation_shapes(
             }
         }
 
-        divider(card, layout.options_top - SECTION_GAP / 2);
+        if layout.options_shown {
+            divider(card, layout.options_top - SECTION_GAP / 2);
+        }
         if let Some(button) = language_rect(&layout) {
             draw_button_bg(card, cw, view_h, button.shifted(dy), false);
         }
         if let Some(top) = layout.refine_row {
             draw_toggle(card, cw, view_h, option_row_rect(top).shifted(dy), settings.refine_on_stop);
         }
-        draw_toggle(card, cw, view_h, option_row_rect(layout.preload_row).shifted(dy), settings.preload_model);
 
         divider(card, layout.output_top - SECTION_GAP / 2);
         draw_segment_track(card, cw, view_h, section_track_rect(layout.output_top).shifted(dy));
@@ -609,8 +791,8 @@ pub(crate) fn dictation_scrollbar(settings: &AppSettings, scroll: i32) -> Scroll
     }
 }
 
-/// Pass 2 of the Dictation tab: headings, model names and states, option and button
-/// texts, clipped to the card.
+/// Pass 2 of the Dictation tab: headings, profile and model names, states, option
+/// and button texts, clipped to the card.
 pub(crate) unsafe fn draw_dictation_text(
     dc: HDC,
     settings: &AppSettings,
@@ -618,31 +800,54 @@ pub(crate) unsafe fn draw_dictation_text(
     rows: &[SettingRow],
     downloads: &[ModelDownloadState],
     scroll: i32,
+    capturing: Option<usize>,
 ) {
     let dy = -scroll;
     IntersectClipRect(dc, WINDOW_CARD_LEFT, DICTATION_VIEW_TOP, WINDOW_WIDTH - WINDOW_CARD_LEFT, DICTATION_VIEW_BOTTOM);
     let layout = dictation_layout(settings);
+    let labels = profile_labels(settings);
     let colors = theme();
 
-    // Processing (first: decides how the model is loaded)
+    // Profiles: tag, name, summary, ✕ and shortcut per row, then the + in the heading line.
     section_heading(
         dc,
-        COMPUTE_SECTION_TOP + dy,
-        "Processing",
-        "Where the model runs. Auto tries the GPU, then the CPU.",
+        PROFILES_SECTION_TOP + dy,
+        "Profiles",
+        "Everything below belongs to the selected profile.",
     );
-    SelectObject(dc, ui_font() as _);
-    for choice in ComputeChoice::ALL {
-        // The selected segment is a primary button.
-        let color = if choice == settings.compute { colors.button_primary_text } else { colors.soft_text };
-        SetTextColor(dc, colorref(color));
-        text_center(dc, choice.label(), compute_rect(choice).shifted(dy));
+    for (index, name) in labels.names.iter().enumerate() {
+        let top = profile_row_top(index) + dy;
+        let tag = profile_tag_rect(index, tag_width(&labels.tags[index])).shifted(dy);
+        draw_tag_text(dc, &labels.tags[index], tag);
+        let several = labels.names.len() > 1;
+        let name_right = if several { profile_delete_rect(index).left - 6 } else { WINDOW_INNER_RIGHT - 8 };
+        SelectObject(dc, ui_font() as _);
+        SetTextColor(dc, colorref(colors.heading_text));
+        text_left_ellipsis(dc, name, RectI { left: tag.right + 7, top: top + 6, right: name_right, bottom: top + 27 });
+        let chip_text = shortcut_chip_label(labels.shortcuts[index], capturing == Some(index));
+        let chip = profile_shortcut_rect(index, &chip_text).shifted(dy);
+        SelectObject(dc, small_font() as _);
+        SetTextColor(dc, colorref(colors.detail_text));
+        let summary = RectI { left: WINDOW_INNER_LEFT + 22, top: top + 28, right: chip.left - 8, bottom: top + 47 };
+        text_left_ellipsis(dc, &labels.summaries[index], summary);
+        let chip_color = match (capturing == Some(index), labels.shortcuts[index]) {
+            (true, _) => colors.button_primary_text,
+            (false, Some(_)) => colors.bright_text,
+            (false, None) => colors.detail_text,
+        };
+        SetTextColor(dc, colorref(chip_color));
+        text_center(dc, &chip_text, chip);
+        if several {
+            SelectObject(dc, icon_font() as _);
+            SetTextColor(dc, colorref(colors.detail_text));
+            text_center(dc, GLYPH_CLOSE, profile_delete_rect(index).shifted(dy));
+        }
     }
 
-    // Speech model: heading with what is loaded, Check button, one row per model
-    SelectObject(dc, ui_font() as _);
-    SetTextColor(dc, colorref(colors.heading_text));
-    text_left(dc, "Speech model", WINDOW_INNER_LEFT, MODEL_SECTION_TOP + 1 + dy, 150, 20);
+    // Speech model: heading with what is loaded, Check button, one row per model. The
+    // model rectangles are in the coordinates of the model notice.
+    let model_dy = dy + layout.models_shift;
+    section_title(dc, "Speech model", MODEL_SECTION_TOP + 1 + model_dy, 150);
     SelectObject(dc, small_font() as _);
     SetTextColor(dc, colorref(colors.detail_text));
     let check = check_updates_rect();
@@ -651,17 +856,17 @@ pub(crate) unsafe fn draw_dictation_text(
         model_status,
         RectI {
             left: WINDOW_INNER_LEFT,
-            top: MODEL_SECTION_TOP + 21 + dy,
+            top: MODEL_SECTION_TOP + 21 + model_dy,
             right: check.left - 8,
-            bottom: MODEL_SECTION_TOP + 39 + dy,
+            bottom: MODEL_SECTION_TOP + 39 + model_dy,
         },
     );
     SelectObject(dc, ui_font() as _);
     SetTextColor(dc, colorref(colors.bright_text));
-    text_center(dc, "Check for updates", check.shifted(dy));
+    text_center(dc, "Check for updates", check.shifted(model_dy));
 
     for choice in ModelChoice::ALL {
-        let top = model_row_top(choice) + dy;
+        let top = model_row_top(choice) + model_dy;
         // Greyed out: nothing predefined, or still being downloaded.
         let available = model_choice_available(settings, choice) && !model_arriving(downloads, choice);
         let index = DOWNLOADABLE_MODELS.iter().position(|model| *model == choice);
@@ -702,14 +907,16 @@ pub(crate) unsafe fn draw_dictation_text(
             if let Some(label) = view.button {
                 SelectObject(dc, icon_font_large() as _);
                 SetTextColor(dc, colorref(colors.button_colors(view.primary()).1));
-                text_center(dc, download_glyph(label), download_button_rect(index).shifted(dy));
+                text_center(dc, download_glyph(label), download_button_rect(index).shifted(model_dy));
             }
         }
     }
 
     // Options of the selected model
-    let model_name = selected_model_traits(settings).map_or_else(|| settings.model.label().to_string(), ModelTraits::label);
-    section_heading(dc, layout.options_top + dy, "Options", &format!("For {model_name}."));
+    if layout.options_shown {
+        let model_name = selected_model_traits(settings).map_or_else(|| settings.model.label().to_string(), ModelTraits::label);
+        section_heading(dc, layout.options_top + dy, "Options", &format!("For {model_name}."));
+    }
     if let Some(top) = layout.language_row {
         let family = selected_model_traits(settings).map_or(ModelFamily::Nemotron, |traits| traits.family);
         let used = model_language(family, &settings.language);
@@ -736,7 +943,6 @@ pub(crate) unsafe fn draw_dictation_text(
     if let Some(top) = layout.refine_row {
         row_text(SETTINGS_TOGGLE_REFINE, top);
     }
-    row_text(SETTINGS_TOGGLE_PRELOAD, layout.preload_row);
 
     // Output: what happens to the text, one segment per mode
     let refining = refines_on_stop(settings);
@@ -779,15 +985,20 @@ pub(crate) unsafe fn draw_dictation_text(
 mod tests {
     use super::*;
 
+    fn settings_with(model: ModelChoice, profiles: usize) -> AppSettings {
+        let mut settings = AppSettings { model, ..AppSettings::default() };
+        settings.ensure_profiles(&serde_json::Value::Null);
+        settings.profiles = vec![settings.profiles[0].clone(); profiles];
+        settings
+    }
+
     #[test]
     fn rows_of_options_the_model_does_not_have_are_left_out() {
-        let mut settings = AppSettings {
-            model: ModelChoice::English,
-            ..AppSettings::default()
-        };
+        let mut settings = settings_with(ModelChoice::English, 1);
         let english = dictation_layout(&settings);
         assert!(english.language_row.is_none() && english.refine_row.is_none());
-        assert_eq!(english.preload_row, english.options_top + SECTION_HEADING_H);
+        assert!(!english.options_shown);
+        assert_eq!(english.output_top, english.options_top, "Output takes the place of the empty Options section.");
         assert!(english.also_copy_row.is_some(), "live typing has Also copy");
 
         settings.model = ModelChoice::UnifiedMultilingual;
@@ -798,6 +1009,28 @@ mod tests {
         assert!(unified.also_copy_row.is_none());
         settings.refine_on_stop = false;
         assert!(dictation_layout(&settings).also_copy_row.is_some());
+    }
+
+    #[test]
+    fn each_profile_moves_the_model_list_down_by_one_row() {
+        let one = dictation_layout(&settings_with(ModelChoice::English, 1));
+        let three = dictation_layout(&settings_with(ModelChoice::English, 3));
+        assert_eq!(three.models_shift - one.models_shift, 2 * PROFILE_ROW_H);
+        assert_eq!(three.content_bottom - one.content_bottom, 2 * PROFILE_ROW_H);
+        // The model section follows the profile rows with a gap.
+        assert_eq!(profile_row_top(1) + SECTION_GAP, MODEL_SECTION_TOP + one.models_shift);
+        assert!(one.models_shift > 0, "The model notice scrolls the tab down to the list.");
+    }
+
+    #[test]
+    fn the_parts_of_a_profile_row_lie_inside_it_without_overlapping() {
+        let (row, delete, chip, tag) = (profile_rect(1), profile_delete_rect(1), profile_shortcut_rect(1, "Ctrl+Alt+Shift+F12"), profile_tag_rect(1, 30));
+        for part in [delete, chip, tag] {
+            assert!(row.left < part.left && part.right < row.right && row.top < part.top && part.bottom <= row.bottom);
+        }
+        assert!(delete.bottom <= chip.top + 1);
+        assert!(profile_rect(0).bottom < profile_rect(1).top);
+        assert!(new_profile_rect().bottom < profile_rect(0).top);
     }
 
     #[test]
@@ -819,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn the_model_list_is_visible_without_scrolling() {
+    fn the_model_list_is_visible_while_the_model_notice_shows() {
         assert!(model_list_rect().bottom < DICTATION_VIEW_BOTTOM);
     }
 }

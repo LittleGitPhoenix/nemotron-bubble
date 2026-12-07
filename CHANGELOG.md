@@ -5,6 +5,42 @@ All notable changes to **Nemotron Bubble** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ___
 
+## 1.3.0
+
+📅 _2026-12-07_
+✏️ _LittlePhoenix_
+
+### Added
+
+- Profiles. A profile holds the dictation settings (speech model, language, *Refine on stop*, output, *Also copy to clipboard*, *Enter stops recording*, *Auto-stop on silence*) and its own shortcut, so switching between e.g. English and German dictation is one key press. The new *Profiles* section at the top of the *Dictation* tab lists them. Exactly one profile is selected, and everything below the list belongs to it and changes it directly. The *+* next to the *Profiles* heading copies the selected profile, and the ✕ removes one (the last profile stays). Profiles are named after their model, plus the language for multilingual models, and get a short tag from their language (*EN*, *DE*, *AUT*). Microphone and processing are the same for all profiles.
+- Each profile can have its own shortcut. It starts a dictation with that profile, stops its own dictation, and during the dictation of another profile it stops that dictation, delivers its text and starts again with the new profile. What is said while the new model loads is kept and transcribed once it is ready. Backspace in the shortcut capture removes a profile's shortcut, and a shortcut that already belongs to another profile is refused.
+- A warning when a captured shortcut uses Ctrl + Alt with a key that types a character with AltGr on the current keyboard layout (e.g. Ctrl + Alt + Q types @ on a German keyboard), because the shortcut takes that character away.
+- The floating bubble shows the tag of the selected profile in place of the status dot, gray while idle and in the recording color while dictating. Switching the profile briefly shows its language (*Waveform* display) or its name (*Ticker* display) in the bubble.
+- A right-click on the floating bubble opens a menu with the profiles, *Start* or *Stop*, *Open window* and *Hide bubble*.
+
+### Changed
+
+- The *Global shortcut* is replaced by the shortcuts of the profiles. An existing `settings.json` becomes one profile with the current settings and the current shortcut. The dictation settings are now saved in `profiles` and the selected one in `active_profile`.
+- The tray menu has a *Profile* submenu in place of *Speech model* and *Language*.
+- While the text is refined, the bubble in the *Waveform* display now also shows a gently pulsing *Refining* over its dimmed bars. The wider *Ticker* display keeps showing *Refining the text...*.
+- The section headings of the *Dictation* tab (*Profiles*, *Speech model*, *Options*, *Output*, *Recording*) and of the newly grouped *Settings* tab are semibold, and green in the *Monokai* theme, so they stand out from the rows below them.
+- The *Settings* tab is grouped in five sections like the *Dictation* tab: *Microphone*, *App* (*Theme*, *Start with Windows*, *Check for updates automatically*, *Updates*), *Floating bubble* (*Show floating bubble*, *Bubble click opens window*, *Bubble display*, *Waveform animation*, *Bubble position*), *Feedback* (*Soft sound cues*, *Animate the tray icon*) and *Speech engine* (*Processing* and *Preload the model*, both moved here from the *Dictation* tab).
+
+### Fixed
+
+- Pasting the text on stop no longer replaces the content of the clipboard. This also applies when *Refine on stop* turns *Type live* into pasting. The content comes back as soon as the target app has read the pasted text, at the latest after two seconds. Text, formatted text, images and files copied in Explorer are restored. Content that apps only keep as drawing objects or in their own formats (e.g. Excel's copy mode with the marching ants, or Outlook attachments) is lost. Neither the pasted text nor the restored content shows up as a new entry in the Windows clipboard history.
+- Lines could go missing from the log without a trace when another program held the log file open at that moment. The app now waits a moment for the file, and lines it still cannot write are counted and reported, with the reason, in the next line of the log.
+
+### References
+
+🔵 flate2 ~~1.1.9~~ → **1.1.11**  
+🔵 serde_json ~~1.0.154~~ → **1.0.157**  
+🔵 sha2 ~~0.11.2~~ → **0.11.3**  
+🔵 ureq ~~3.5.2~~ → **3.6.0**  
+🔵 windows-sys ~~0.61.2~~ → **0.101.0**  
+
+___
+
 ## 1.2.0
 
 📅 _2026-11-30_
