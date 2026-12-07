@@ -210,7 +210,7 @@ The options below the list belong to the selected model. Options it does not hav
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| **Language** | Multilingual models only. By default they infer the spoken language themselves. If you know it, set it here. NVIDIA's documentation says this is more accurate. The choice applies instantly, without reloading the model. The list shows the selected model's languages. | Auto-detect |
+| **Language** | Multilingual models only. By default they infer the spoken language themselves. If you know it, set it here. NVIDIA's documentation says this is more accurate. The language is a hint. It does not translate, and speech in another language is still written in that language. The choice applies instantly, without reloading the model. The list shows the selected model's languages. | Auto-detect |
 | **Refine on stop** | Unified models only. Transcribes the whole dictation again when you stop and uses that text. Live typing is not possible then, see [Output](#output). | On |
 
 The language is saved per profile, not per model. If you pick a language the selected model does not offer, for example Polish and then Nemotron Multilingual, that model uses *Auto-detect* and the row says so. Switching back to a model that offers it restores it.
